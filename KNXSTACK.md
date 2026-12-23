@@ -779,6 +779,26 @@ Antwort trägt einen allgemeinen Fehler.
 
 ---
 
+## 27 – Speicherdienste ohne Grenzprüfung
+
+`A_Memory`, `A_UserMemory`, `A_MemoryExtended`, `A_RouterMemory_Write` und
+`A_FilterTable` reichen Adresse und Anzahl aus dem Telegramm ungeprüft an
+`memcpy` weiter. Der EEPROM-Puffer hat `KNX_FLASH_SIZE` Oktette (hier 16384);
+Schreiben ab 4000h trifft den Heap dahinter, Lesen gibt fremden Speicher
+heraus. Ohne KNX Secure kann das jeder Teilnehmer am Bus.
+
+Patch 41 fragt vorher `src/knx_memory_guard.cpp`. Was außerhalb liegt oder
+mehr Oktette ankündigt, als das Telegramm trägt, läuft mit Anzahl 0 weiter:
+Geschrieben wird nichts, und Lesen (im Verify Mode auch Schreiben) wird mit
+Anzahl 0 beantwortet, wie 03/03/07 3.5 und 3.6 es verlangen. Die erweiterten
+Dienste antworten mit einem Return Code. Die Filtertabellendienste erreichen
+nur 0200h–21FFh.
+
+Offen: `memoryRoutingTableSend()` schreibt nur die unteren vier Bit der Anzahl
+in die Antwort; ab 16 Oktetten je Block stimmt sie nicht.
+
+---
+
 ## Was hier bleibt und nicht nach oben gehört
 
 | Änderung in `patch_knx.py` | Warum sie projektspezifisch ist |

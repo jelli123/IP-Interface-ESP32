@@ -4849,3 +4849,89 @@ def patch_longest_frame():
 
 
 patch_longest_frame()
+
+
+# --------------------------------------------------------------------------
+# 41. Memory services only inside the KNX memory
+# --------------------------------------------------------------------------
+#
+# Address and number of octets of the memory services go into a memcpy() on
+# the EEPROM buffer of KNX_FLASH_SIZE octets as they arrive. A write to 4000h
+# lands in the heap behind it, a read gives foreign memory away, and without
+# KNX Secure anyone on the bus can do both. src/knx_memory_guard.cpp checks
+# them now, after the access policies.
+#
+# What it refuses goes on with a number of 0: the stack then writes nothing
+# and answers a read, or a write in verify mode, with number 0 and no data,
+# which is what 3/3/7 3.5 and 3.6 ask for. The extended services answer with
+# a return code of their own.
+
+SEC41_MARKER = "// sbip: memory services stay inside the memory, see scripts/patch_knx.py 41"
+
+SEC41_EDITS = (
+    (
+        "void ApplicationLayer::individualIndication(HopCountType hopType, Priority priority,"
+        " uint16_t tsap, APDU& apdu, const SecurityControl& secCtrl)\n"
+        "{\n",
+        SEC41_MARKER + "\n"
+        "// Defined in src/knx_memory_guard.cpp; 0 or a return code.\n"
+        "uint8_t sbipMemoryCheck(uint16_t apduType, const uint8_t* data, uint16_t length, uint32_t memorySize);\n"
+        "\n"
+        "void ApplicationLayer::individualIndication(HopCountType hopType, Priority priority,"
+        " uint16_t tsap, APDU& apdu, const SecurityControl& secCtrl)\n"
+        "{\n",
+    ),
+    (
+        "        sbipAccessDenied(*this, hopType, priority, tsap, apdu, secCtrl, sbipVerdict);\n"
+        "        return;\n"
+        "    }\n",
+        "        sbipAccessDenied(*this, hopType, priority, tsap, apdu, secCtrl, sbipVerdict);\n"
+        "        return;\n"
+        "    }\n"
+        "\n"
+        "    uint8_t sbipMemory = sbipMemoryCheck(apdu.type(), data, apdu.length(), KNX_FLASH_SIZE);\n"
+        "\n"
+        "    if (sbipMemory != 0)\n"
+        "    {\n"
+        "        uint32_t address = ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 8) | data[4];\n"
+        "\n"
+        "        switch (apdu.type())\n"
+        "        {\n"
+        "            case MemoryExtRead:\n"
+        "                memoryExtReadResponse(AckRequested, priority, hopType, tsap, secCtrl,\n"
+        "                                      (ReturnCodes)sbipMemory, 0, address, data);\n"
+        "                return;\n"
+        "\n"
+        "            case MemoryExtWrite:\n"
+        "                memoryExtWriteResponse(AckRequested, priority, hopType, tsap, secCtrl,\n"
+        "                                       (ReturnCodes)sbipMemory, 0, address, data);\n"
+        "                return;\n"
+        "\n"
+        "            case MemoryRead:\n"
+        "            case MemoryWrite:\n"
+        "                data[0] &= 0xC0;\n"
+        "                break;\n"
+        "\n"
+        "            case UserMemoryRead:\n"
+        "            case UserMemoryWrite:\n"
+        "                data[1] &= 0xF0;\n"
+        "                break;\n"
+        "\n"
+        "            default:\n"
+        "                data[1] = 0;\n"
+        "                break;\n"
+        "        }\n"
+        "    }\n",
+    ),
+)
+
+
+def patch_memory_guard():
+    if apply_secure_edits(
+        "application_layer.cpp", SEC41_MARKER, SEC41_EDITS,
+        "memory services reach beyond the KNX memory",
+    ):
+        print("patch_knx.py: memory services limited to the KNX memory in application_layer.cpp")
+
+
+patch_memory_guard()
