@@ -82,6 +82,12 @@ void Auth::attach(AsyncWebServer& server)
     sysLog.printf("Auth: digest authentication for user %s\n", storedUser.c_str());
 }
 
+bool Auth::allowed(AsyncWebServerRequest* request)
+{
+    // Lets everything pass until attach() has given it a method.
+    return guard.allowed(request);
+}
+
 bool Auth::set(const String& user, const String& password, String& error)
 {
     if (user.isEmpty())

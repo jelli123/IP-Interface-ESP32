@@ -12,6 +12,7 @@
 #include "interface_config.h"
 #include "knx_link.h"
 #include "net_manager.h"
+#include "tls_cert.h"
 
 #include "log_buffer.h"
 ButtonService buttonService;
@@ -239,6 +240,7 @@ void ButtonService::dispatch(uint8_t function, const char* name)
         sysLog.printf("Button %s: factory reset\n", name);
         Serial.flush();
         nvs_flash_erase();
+        TlsCert::eraseStore();
         delay(100);
         ESP.restart();
         break;

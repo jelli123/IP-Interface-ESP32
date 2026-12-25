@@ -28,11 +28,12 @@ static const uint8_t HW_NAME_MAX = 16;
 static const uint8_t HW_URL_MAX = 160;
 
 /**
- * PSRAM the log and the bus monitor must leave alone. TLS handshakes and the
- * firmware staging buffer live there too, and a heap that is full when the
- * update starts is a bad place to find out.
+ * PSRAM the log and the bus monitor must leave alone. The HTTPS connections
+ * of the dashboard live there, up to twelve of about 40 KiB each, and so does
+ * the firmware staging buffer. A heap that is full when the update starts is
+ * a bad place to find out.
  */
-static const uint16_t HW_PSRAM_RESERVE_KIB = 256;
+static const uint16_t HW_PSRAM_RESERVE_KIB = 640;
 
 enum : uint8_t
 {

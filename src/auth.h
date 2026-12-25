@@ -1,16 +1,16 @@
 /*
  *  auth.h - Optional password for the dashboard and the API.
  *
- *  Digest rather than Basic: the password never crosses the wire in clear.
- *  That is the whole of what it buys, and the limit is worth naming - without
- *  TLS everything else stays readable, so this keeps out the neighbour on the
- *  same network, not someone capturing traffic.
+ *  Digest rather than Basic: the device stores and compares a hash and never
+ *  sees the password again. Everything around it is protected by TLS, see
+ *  src/tls_cert.h.
  */
 #pragma once
 
 #include <Arduino.h>
 
 class AsyncWebServer;
+class AsyncWebServerRequest;
 
 namespace Auth
 {
@@ -38,6 +38,14 @@ String user();
  * a device becomes unreachable.
  */
 void attach(AsyncWebServer& server);
+
+/**
+ * Whether a request carries the password, or none is needed.
+ *
+ * For the handlers that take a body: the check installed by attach() runs
+ * after the body has arrived, so they see it before anyone has asked.
+ */
+bool allowed(AsyncWebServerRequest* request);
 
 /**
  * Store or clear the credentials. Takes effect on the next restart.

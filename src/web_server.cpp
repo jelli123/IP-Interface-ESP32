@@ -5,6 +5,7 @@
 #include <ESPAsyncWebServer.h>
 #include <Update.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <sys/time.h>
 #include <memory>
 #include <new>
@@ -25,21 +26,38 @@
 #include "json_util.h"
 #include "knx_identity.h"
 #include "knx_link.h"
+#include "knx_secure_crypto.h"
 #include "lpc_isp.h"
 #include "net_manager.h"
 #include "ota_service.h"
 #include "status_led.h"
 #include "time_service.h"
+#include "tls_cert.h"
+#include "tls_transport.h"
+#include "upload_gate.h"
 #include "web_server.h"
 
 #include "log_buffer.h"
-static AsyncWebServer server(80);
+/*
+ * The dashboard and the API.
+ *
+ * Its own listener is never started: connections come from the two below,
+ * which decide what may reach it. That keeps the decision in one place, and
+ * ahead of the body handlers - those run before any middleware does.
+ */
+static AsyncWebServer server(443);
+
+/** What a plain HTTP connection gets instead: the way to HTTPS. */
+static AsyncWebServer redirector(80);
+
+static AsyncServer httpPort(80);
+static AsyncServer httpsPort(443);
 
 /*
  * State of the running manual upload.
  *
- * Only ever touched from the async_tcp task, and an upload is serialised by
- * the Update class itself, so no locking is needed.
+ * Only ever touched from the async_tcp task, and only on behalf of the request
+ * that g_upload has let in, so no locking is needed.
  */
 static FwHash g_uploadHash;
 static String g_uploadSha256;
@@ -48,9 +66,56 @@ static bool   g_uploadHashFailed = false;
  * carry it: a refused begin() leaves the previous error in place. */
 static String g_uploadError;
 
+/** Update has been started by an upload and not been ended yet. */
+static bool g_uploadWriting = false;
+
+static void discardUpload()
+{
+    if (!g_uploadWriting) return;
+    g_uploadWriting = false;
+    Update.abort();
+}
+
+static UploadGate g_upload([]() {
+    sysLog.println("OTA: upload abandoned");
+    discardUpload();
+});
+
 /* Same for an LPC image: the body handler has to remember why it bailed out
  * so the response handler can say so. */
 static String g_lpcUploadError;
+
+/** The staging buffer belongs to an upload, not to a job of the programmer. */
+static bool g_lpcUploading = false;
+
+static void discardLpcUpload()
+{
+    if (!g_lpcUploading) return;
+    g_lpcUploading = false;
+    lpcIsp.uploadDiscard();
+}
+
+static UploadGate g_lpcUpload([]() {
+    sysLog.println("LPC: upload abandoned");
+    discardLpcUpload();
+});
+
+/* An uploaded certificate with its private key, one file after the other. In
+ * PSRAM if there is any, and wiped as soon as it is no longer needed. */
+static char*  g_certText = nullptr;
+static size_t g_certLength = 0;
+static String g_certError;
+
+static void discardCertUpload()
+{
+    if (g_certText == nullptr) return;
+    knxsec::wipe(g_certText, TlsCert::INSTALL_MAX + 1);
+    heap_caps_free(g_certText);
+    g_certText   = nullptr;
+    g_certLength = 0;
+}
+
+static UploadGate g_certUpload(discardCertUpload);
 
 /* ------------------------------------------------------------------------- *
  * Request gating
@@ -120,6 +185,25 @@ static bool mutationAllowed(AsyncWebServerRequest* request, bool allowInApMode =
         return false;
     }
     return true;
+}
+
+/*
+ * The same gate for handlers that take in a body, before they keep any of it.
+ *
+ * They run while the request is still arriving, ahead of the password check
+ * and of mutationAllowed(). Those two answer the request afterwards, nothing
+ * is sent from here.
+ */
+static bool bodyAllowed(AsyncWebServerRequest* request)
+{
+    return Auth::allowed(request) && originAllowed(request) && !netManager.isApMode();
+}
+
+/** Answer to an upload that UploadGate has not let in. */
+static void uploadRefused(AsyncWebServerRequest* request)
+{
+    request->send(409, "application/json",
+                  "{\"error\":\"no file, or another upload was in progress\"}");
 }
 
 /*
@@ -898,7 +982,7 @@ static void registerKnxRoutes()
            size_t index, size_t total) {
             // Collect only. Gate here as well so a rejected request never
             // has a buffer allocated for it.
-            if (!originAllowed(request) || netManager.isApMode()) return;
+            if (!bodyAllowed(request)) return;
             if (total > IDENTITY_MAX_BODY) return;
 
             if (index == 0)
@@ -1228,7 +1312,7 @@ static void registerHardwareRoutes()
            size_t index, size_t total) {
             // Collect only. Gate here as well so a rejected request never has
             // a buffer allocated for it.
-            if (!originAllowed(request) || netManager.isApMode()) return;
+            if (!bodyAllowed(request)) return;
             if (total > HWCONFIG_MAX_BODY) return;
 
             if (index == 0)
@@ -1347,6 +1431,20 @@ static void registerOtaRoutes()
             // for a rejected request, so without this we would answer with a
             // cheerful 200.
             if (!mutationAllowed(request)) return;
+            if (!g_upload.holds(request))
+            {
+                uploadRefused(request);
+                return;
+            }
+            g_upload.close();
+
+            // The last block ends the update. Still going means that it never
+            // came, as in a body cut off by a wrong Content-Length.
+            if (g_uploadWriting)
+            {
+                discardUpload();
+                if (g_uploadError.isEmpty()) g_uploadError = "the upload is incomplete";
+            }
 
             bool ok = g_uploadError.isEmpty() && !g_uploadHashFailed &&
                       !Update.hasError();
@@ -1373,35 +1471,25 @@ static void registerOtaRoutes()
            uint8_t* data, size_t len, bool final) {
             if (index == 0)
             {
+                // Before anything is touched: an upload that is refused must
+                // not reset the checksum of the one that is running.
+                if (!bodyAllowed(request) || !g_upload.open(request))
+                {
+                    sysLog.println("OTA: upload refused");
+                    return;
+                }
+
                 g_uploadSha256 = "";
                 g_uploadHashFailed = false;
                 g_uploadError = "";
 
-                // This body handler runs before the response handler above, so
-                // a gated request must never reach Update.begin() - otherwise
-                // the image is already in flash by the time the 403 goes out.
-                // Later chunks drain harmlessly, isRunning() stays false.
-                if (!originAllowed(request) || netManager.isApMode())
-                {
-                    sysLog.println("OTA: rejected (cross-origin or AP mode)");
-                    g_uploadError = "not allowed in AP mode";
-                    return;
-                }
-
                 sysLog.printf("OTA: upload start: %s\n", logSafe(filename).c_str());
 
-                // A browser that walks away mid-upload leaves Update running:
-                // the final chunk never arrives, so end() is never reached.
-                // begin() then bails out with "already running" without
-                // clearing anything, while isRunning() keeps saying true - so
-                // the next upload writes on top of the abandoned one and dies
-                // with "Not Enough Space" once the stale progress plus the new
-                // image exceed the partition. Every attempt after that fails
-                // the same way until the device is rebooted.
+                // Not one of ours, those end with their request.
                 if (Update.isRunning())
                 {
-                    sysLog.println("OTA: discarding an abandoned upload");
-                    Update.abort();
+                    g_uploadError = "an online update is running";
+                    return;
                 }
 
                 if (!Update.begin(UPDATE_SIZE_UNKNOWN))
@@ -1410,6 +1498,7 @@ static void registerOtaRoutes()
                     Update.printError(Serial);
                     return;
                 }
+                g_uploadWriting = true;
 
                 sysLog.printf("OTA: target partition holds %u bytes\n",
                               (unsigned)Update.size());
@@ -1451,6 +1540,9 @@ static void registerOtaRoutes()
                 }
             }
 
+            // Blocks of a request that was refused end here.
+            if (!g_upload.holds(request) || !g_uploadWriting) return;
+
             if (len && Update.isRunning() && !Update.hasError())
             {
                 // Update.begin(UPDATE_SIZE_UNKNOWN) set the limit to the OTA
@@ -1462,11 +1554,13 @@ static void registerOtaRoutes()
                     sysLog.printf("OTA: image exceeds the %u byte partition - abort\n",
                                   (unsigned)Update.size());
                     g_uploadError = "image larger than the OTA partition";
-                    Update.abort();
+                    discardUpload();
                 }
                 else if (Update.write(data, len) != len)
                 {
                     Update.printError(Serial);
+                    g_uploadError = Update.errorString();
+                    discardUpload();
                 }
                 else if (g_uploadSha256.length() > 0)
                 {
@@ -1476,6 +1570,8 @@ static void registerOtaRoutes()
 
             if (final && Update.isRunning())
             {
+                g_uploadWriting = false;
+
                 // Verify before end(): only that call switches the boot
                 // partition, so a mismatch here is completely harmless.
                 if (g_uploadSha256.length() > 0)
@@ -2232,6 +2328,12 @@ static void registerLpcRoutes()
         "/api/lpc/upload", HTTP_POST,
         [](AsyncWebServerRequest* request) {
             if (!mutationAllowed(request)) return;
+            if (!g_lpcUpload.holds(request))
+            {
+                uploadRefused(request);
+                return;
+            }
+            g_lpcUpload.close();
 
             String error;
             bool   ok = g_lpcUploadError.isEmpty() && lpcIsp.uploadEnd(error);
@@ -2239,27 +2341,24 @@ static void registerLpcRoutes()
             if (!ok)
             {
                 if (!g_lpcUploadError.isEmpty()) error = g_lpcUploadError;
-                lpcIsp.uploadDiscard();
+                discardLpcUpload();
                 request->send(400, "application/json",
                               String("{\"error\":\"") + jsonEscape(error) + "\"}");
                 return;
             }
+            g_lpcUploading = false;
             request->send(200, "application/json", lpcIsp.statusJson());
         },
         [](AsyncWebServerRequest* request, String filename, size_t index,
            uint8_t* data, size_t len, bool final) {
             if (index == 0)
             {
-                g_lpcUploadError = "";
-
-                // The body handler runs ahead of the response handler, so the
-                // gate has to be repeated here - later chunks then drain into
-                // nothing because the buffer was never armed.
-                if (!originAllowed(request) || netManager.isApMode())
+                if (!bodyAllowed(request) || !g_lpcUpload.open(request))
                 {
-                    g_lpcUploadError = "not allowed in AP mode";
+                    sysLog.println("LPC: upload refused");
                     return;
                 }
+                g_lpcUploadError = "";
 
                 String error;
                 if (!lpcIsp.uploadBegin(error))
@@ -2267,10 +2366,11 @@ static void registerLpcRoutes()
                     g_lpcUploadError = error;
                     return;
                 }
+                g_lpcUploading = true;
                 sysLog.printf("LPC: upload start: %s\n", logSafe(filename).c_str());
             }
 
-            if (len && g_lpcUploadError.isEmpty())
+            if (len && g_lpcUpload.holds(request) && g_lpcUploadError.isEmpty())
             {
                 if (!lpcIsp.uploadData(data, len))
                 {
@@ -2282,8 +2382,204 @@ static void registerLpcRoutes()
         });
 }
 
+/*
+ * TLS state and the certificate. Reading is harmless: everything in it is
+ * shown to anyone who opens a connection.
+ */
+static void registerTlsRoutes()
+{
+    server.on(AsyncURIMatcher::exact("/api/tls"), HTTP_GET, [](AsyncWebServerRequest* request) {
+        request->send(200, "application/json", TlsCert::json());
+    });
+
+    server.on("/api/tls/certificate.pem", HTTP_GET, [](AsyncWebServerRequest* request) {
+        String pem = TlsCert::pem();
+        if (pem.isEmpty())
+        {
+            request->send(503, "application/json", "{\"error\":\"no certificate\"}");
+            return;
+        }
+        AsyncWebServerResponse* response =
+            request->beginResponse(200, "application/x-pem-file", pem);
+        response->addHeader("Content-Disposition",
+                            "attachment; filename=\"" + netManager.deviceName() + ".pem\"");
+        request->send(response);
+    });
+
+    /*
+     * A certificate from outside: PEM files with the chain and the private
+     * key, whatever the fields are called. All of them are simply put one
+     * after the other, tlsImport() finds its way through.
+     */
+    server.on(
+        AsyncURIMatcher::exact("/api/tls/certificate"), HTTP_POST,
+        [](AsyncWebServerRequest* request) {
+            if (!mutationAllowed(request)) return;
+            if (!g_certUpload.holds(request))
+            {
+                uploadRefused(request);
+                return;
+            }
+            g_certUpload.close();
+
+            String error = g_certError;
+            bool   ok    = error.isEmpty() && TlsCert::install(g_certText, g_certLength + 1, error);
+            discardCertUpload();
+
+            if (!ok)
+            {
+                request->send(400, "application/json",
+                              String("{\"error\":\"") + jsonEscape(error) + "\"}");
+                return;
+            }
+            request->send(200, "application/json", TlsCert::json());
+        },
+        [](AsyncWebServerRequest* request, String filename, size_t index,
+           uint8_t* data, size_t len, bool final) {
+            (void)filename;
+            (void)final;
+
+            if (index == 0)
+            {
+                if (!bodyAllowed(request) || !g_certUpload.open(request))
+                {
+                    sysLog.println("TLS: upload refused");
+                    return;
+                }
+                if (g_certText == nullptr)
+                {
+                    g_certError = "";
+                    g_certText  = (char*)heap_caps_calloc_prefer(1, TlsCert::INSTALL_MAX + 1, 2,
+                                                                 MALLOC_CAP_SPIRAM, MALLOC_CAP_8BIT);
+                    if (g_certText == nullptr) g_certError = "out of memory";
+                }
+                else if (g_certLength < TlsCert::INSTALL_MAX)
+                {
+                    // The next file. The last line of the one before may have
+                    // come without a line break.
+                    g_certText[g_certLength++] = '\n';
+                }
+            }
+
+            if (!g_certUpload.holds(request) || g_certText == nullptr) return;
+
+            if (len > TlsCert::INSTALL_MAX - g_certLength)
+            {
+                g_certError = "too large for a certificate";
+                return;
+            }
+            memcpy(g_certText + g_certLength, data, len); // zeroed, so always terminated
+            g_certLength += len;
+        });
+
+    server.on("/api/tls/renew", HTTP_POST, [](AsyncWebServerRequest* request) {
+        if (!mutationAllowed(request)) return;
+
+        String error;
+        if (!TlsCert::renew(error))
+        {
+            request->send(500, "application/json",
+                          String("{\"error\":\"") + jsonEscape(error) + "\"}");
+            return;
+        }
+        request->send(200, "application/json", "{\"status\":\"ok\"}");
+    });
+}
+
+/*
+ * Plain HTTP outside the provisioning access point.
+ *
+ * A browser is sent on to HTTPS. The API is refused instead of redirected:
+ * a client that has just sent a password in clear should hear about it, and
+ * one that drops its query string on the way should not get a wrong answer.
+ *
+ * No Strict-Transport-Security on purpose. With a certificate the browser
+ * does not know, that header takes away the button that accepts it.
+ */
+static void registerRedirect()
+{
+    redirector.onNotFound([](AsyncWebServerRequest* request) {
+        if (!TlsCert::context())
+        {
+            request->send(503, "text/plain",
+                          "No certificate could be created. See the log on the serial console.");
+            return;
+        }
+        if (request->url().startsWith("/api/") ||
+            !(request->method() == HTTP_GET || request->method() == HTTP_HEAD))
+        {
+            request->send(403, "application/json", "{\"error\":\"HTTPS required\"}");
+            return;
+        }
+
+        // The Host header goes into a header of ours, so only what a host
+        // name or an address consists of may pass.
+        String host = hostOnly(request->host());
+        bool   ok   = host.length() > 0 && host.length() <= 255;
+        for (size_t i = 0; ok && i < host.length(); i++)
+        {
+            char c = host[i];
+            ok = isalnum((unsigned char)c) || strchr(".-:[]", c) != nullptr;
+        }
+
+        // Not redirect(): its empty body never reaches the library's send(),
+        // and the answer waits for lwIP's delayed ACK, a quarter of a second.
+        AsyncWebServerResponse* response =
+            request->beginResponse(302, "text/plain", "HTTPS required");
+        response->addHeader("Location",
+                            "https://" + (ok ? host : netManager.currentIp()) + "/");
+        request->send(response);
+    });
+}
+
+/** Hand an accepted connection to the web server that is to answer it. */
+static void serve(AsyncWebServer& target, AsyncClient* client, uint32_t timeout)
+{
+    // Seconds without a word from the other side, until the request is there.
+    client->setRxTimeout(timeout);
+
+    if (!AsyncWebServerRequest::create(&target, client))
+    {
+        client->abort();
+        delete client;
+    }
+}
+
+static void listen()
+{
+    httpPort.onClient([](void*, AsyncClient* client) {
+        if (client == nullptr) return;
+
+        // The provisioning access point stays plain: phones only open the
+        // sign-in page over HTTP, and there is no name to certify yet.
+        // Three seconds is what AsyncWebServer sets for its own connections.
+        serve(netManager.isApMode() ? server : redirector, client, 3);
+    }, nullptr);
+
+    httpsPort.onClient([](void*, AsyncClient* client) {
+        if (client == nullptr) return;
+
+        if (!TlsTransport::attach(client, TlsCert::context(), TlsCert::maxConnections()))
+        {
+            client->abort();
+            delete client;
+            return;
+        }
+        // Longer than all others take together for their handshakes. This one
+        // may have to wait for them, and that is not the client's silence.
+        serve(server, client, 10);
+    }, nullptr);
+
+    httpPort.setNoDelay(true);
+    httpsPort.setNoDelay(true);
+    httpPort.begin();
+    httpsPort.begin();
+}
+
 void webServerBegin()
 {
+    TlsCert::begin();
+
     server.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
         // Stream straight out of PROGMEM. The const char* overload would copy
         // the whole page into a heap String and re-substring it per ACK, which
@@ -2416,10 +2712,12 @@ void webServerBegin()
     registerOtaRoutes();
     registerLpcRoutes();
     registerMonitorRoutes();
+    registerTlsRoutes();
+    registerRedirect();
 
     // After the routes: the middleware wraps whatever is registered.
     Auth::attach(server);
 
-    server.begin();
-    sysLog.println("Web server started");
+    listen();
+    sysLog.println("Web server started, HTTPS on port 443");
 }

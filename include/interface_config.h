@@ -20,7 +20,7 @@
  * Firmware identity
  * ------------------------------------------------------------------------- */
 
-#define FIRMWARE_VERSION      "0.2.0"
+#define FIRMWARE_VERSION      "0.3.0"
 
 /* ------------------------------------------------------------------------- *
  * KNX device identity
@@ -116,7 +116,7 @@
 #endif
 
 #define DEVICE_NAME           "Selfbus KNX/IP"
-/** mDNS host name, reachable as http://<MDNS_HOSTNAME>.local */
+/** mDNS host name, reachable as https://<MDNS_HOSTNAME>.local */
 #define MDNS_HOSTNAME         "sbip"
 /** Prefix of the provisioning access point; the MAC suffix is appended. */
 #define AP_NAME_PREFIX        "SB-IP AP "

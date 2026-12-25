@@ -20,6 +20,7 @@ stack to drop a tunnel without heartbeat, which takes over two minutes.
 import argparse
 import queue
 import socket
+import ssl
 import struct
 import sys
 import threading
@@ -125,11 +126,16 @@ class Tunnel:
 
 class DeviceLog:
     def __init__(self, host):
-        self.url = f"http://{host}/api/log"
+        self.url = f"https://{host}/api/log"
+        # The device makes its certificate itself, there is nothing to check
+        # it against. Fine for reading a log in a test.
+        self.tls = ssl.create_default_context()
+        self.tls.check_hostname = False
+        self.tls.verify_mode = ssl.CERT_NONE
         self.mark()
 
     def _lines(self):
-        return urllib.request.urlopen(self.url, timeout=5).read().decode(errors="replace").splitlines()
+        return urllib.request.urlopen(self.url, timeout=5, context=self.tls).read().decode(errors="replace").splitlines()
 
     def mark(self):
         self.start = len(self._lines())

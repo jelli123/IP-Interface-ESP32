@@ -359,17 +359,23 @@ auf der Karte *KNX Secure*.
 ## 6. Schlüssel im Flash
 
 FDSK, Tool-Key, Backbone-Key, Passwort-Hashes und die Gruppen- und
-P2P-Schlüssel liegen im NVS bzw. im Speicherabbild – im Klartext, wer den
+P2P-Schlüssel liegen im NVS bzw. im Speicherabbild, der private Schlüssel des
+HTTPS-Zertifikats in der Partition `certs` – im Klartext, wer den
 Flash ausliest, hat sie. Die Krypto-Hardware des ESP32 hilft dagegen nicht:
 sie beschleunigt AES, SHA und Bignum (mbedTLS nutzt sie für IP Secure, der
 Stack für Data Secure seine eigene Software-AES), hält aber keine Schlüssel
 fest. Was schützt, sind **Flash Encryption** mit **NVS Encryption** (Schlüssel
-in eFuses, bei S2/S3/C3/C6 über das HMAC-Peripheral nicht auslesbar) und
+in eFuses, beim S3 über das HMAC-Peripheral nicht auslesbar) und
 **Secure Boot v2** gegen fremde Firmware. Beides brennt eFuses unumkehrbar und
 braucht einen eigenen Bootloader (pioarduino mit `custom_sdkconfig`); es ist
 deshalb nicht Teil dieses Zweigs. Ein externes Secure Element (ATECC608)
 bringt wenig: es kann weder X25519 noch die vielen Data-Secure-Schlüssel
 halten, und die Firmware bräuchte die Schlüssel für CCM doch im RAM.
+
+Auf dem Weg zum Browser sind FDSK und Gerätezertifikat geschützt: Dashboard
+und API gibt es nur über HTTPS (siehe [README.md](README.md), *HTTPS*).
+Gelesen werden sie trotzdem von jedem, der das Dashboard ohne Passwort
+erreicht, bis die ETS einen Tool-Key gesetzt hat.
 
 ---
 

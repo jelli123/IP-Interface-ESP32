@@ -1,0 +1,25 @@
+# 8 MB layout with two app slots of 3.875 MB.
+#
+# Written by esptool only, never over the air: moving to it takes one USB
+# flash. nvs, knxcfg and coredump sit exactly where the former 4 MB layout had
+# them, so such a device keeps its WiFi credentials, its hardware profile and
+# its ETS configuration.
+#
+# The former 8 MB layout had knxcfg at 0x7F0000. A device coming from there has
+# to be programmed by ETS again. That area is left unassigned, so what is in
+# it stays readable.
+#
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+app0,     app,  ota_0,   0x10000,  0x3E0000,
+# KNX non volatile memory. Own partition rather than the NVS blob the Arduino
+# EEPROM library would use: a filter table for main groups 0-31 alone is 8 KiB,
+# and NVS needs room for a second copy while rewriting - 20 KiB of nvs cannot
+# hold that next to the WiFi credentials and the hardware profile.
+knxcfg,   data, 0x40,    0x3F0000, 0x8000,
+coredump, data, coredump,0x3F8000, 0x8000,
+app1,     app,  ota_1,   0x400000, 0x3E0000,
+# Certificate and key of the web server, src/tls_cert.cpp. Apart from nvs
+# because a certificate chain from outside does not fit in there.
+certs,    data, nvs,     0x7E0000, 0x10000,

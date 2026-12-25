@@ -2,7 +2,7 @@
 
 | Datei | Art | Prüft |
 | --- | --- | --- |
-| [run_host_tests.sh](run_host_tests.sh) | Host, ohne Gerät | KNX Secure: Rahmen und Kryptografie ([secure_crypto_test.cpp](secure_crypto_test.cpp)), Zugriffsregeln für das Management ([access_policy_test.cpp](access_policy_test.cpp)), Grenzen der Speicherdienste ([memory_guard_test.cpp](memory_guard_test.cpp)) |
+| [run_host_tests.sh](run_host_tests.sh) | Host, ohne Gerät | KNX Secure: Rahmen und Kryptografie ([secure_crypto_test.cpp](secure_crypto_test.cpp)), Zugriffsregeln für das Management ([access_policy_test.cpp](access_policy_test.cpp)), Grenzen der Speicherdienste ([memory_guard_test.cpp](memory_guard_test.cpp)); TLS für Dashboard und API ([tls_engine_test.cpp](tls_engine_test.cpp)); Prüfung hochgeladener Zertifikate ([tls_import_test.cpp](tls_import_test.cpp)) |
 | [tunnel_ack_test.py](tunnel_ack_test.py) | am Gerät, über das Netz | Überwachung der Tunnel-Quittungen (Patch 12) und die Close-Zeile im Protokoll (Patch 29) |
 
 Den Busweg über das SB-Interface prüft der Funktionstest des TP-UART-2-Emulators,
@@ -16,6 +16,14 @@ test/run_host_tests.sh
 
 Braucht einen C++-Compiler und vorher einen PlatformIO-Build, der den KNX-Stack
 holt.
+
+Die TLS-Tests brauchen zusätzlich mbedTLS 3.6, entweder installiert oder als
+übersetzten Quellbaum. Fehlt es, werden nur diese Tests übersprungen, mit einem
+Hinweis am Ende:
+
+```
+MBEDTLS_DIR=~/src/mbedtls-3.6.3 test/run_host_tests.sh
+```
 
 ## Tunnel-Quittungen
 

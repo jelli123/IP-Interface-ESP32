@@ -384,6 +384,7 @@ small{color:var(--dim)} small.warn{color:var(--warn)}
       <button class="sec" onclick="showParts()">Partitionstabelle</button>
       <button class="sec" onclick="showLog()">Protokoll</button>
       <button class="sec" onclick="openAuth()">Zugang</button>
+      <button class="sec" onclick="openTls()">HTTPS-Zertifikat</button>
       <button class="sec" onclick="resetPeaks('cpu')">Spitzenwerte zur&uuml;cksetzen</button>
       <button class="sec" onclick="resetHours()">Betriebsstunden zur&uuml;cksetzen</button>
       <button class="sec" onclick="askReboot()"
@@ -480,11 +481,40 @@ small{color:var(--dim)} small.warn{color:var(--warn)}
     <button onclick="saveAuth()">Speichern</button>
     <button class="sec" onclick="authDlg.close()">Abbrechen</button>
   </div>
-  <p><small>Digest-Verfahren: Das Passwort wird nicht im Klartext übertragen.
-  Alles andere schon &ndash; ohne HTTPS schützt das vor unbefugtem Zugriff im
-  Netz, nicht vor Mitlesen. Wirkt nach einem Neustart. Setzbar nur, wenn ein
-  Taster auf Werkeinstellungen liegt: Das ist der einzige Weg zurück, wenn
-  das Passwort verloren geht.</small></p>
+  <p><small>Das Gerät speichert nur einen Hash des Passworts. Wirkt nach einem
+  Neustart. Setzbar nur, wenn ein Taster auf Werkeinstellungen liegt: Das ist
+  der einzige Weg zurück, wenn das Passwort verloren geht.</small></p>
+</dialog>
+
+<dialog id="tlsDlg">
+  <h2>HTTPS-Zertifikat</h2>
+  <div class="row"><span>Ausgestellt für</span><span id="tlsNames" data-dyn>-</span></div>
+  <div class="row"><span>Ausgestellt von</span><span id="tlsIssuer" data-dyn>-</span></div>
+  <div class="row"><span>Gültig</span><span id="tlsValid" data-dyn>-</span></div>
+  <div class="row"><span>HTTPS-Verbindungen</span><span id="tlsConn" data-dyn>-</span></div>
+  <label>Fingerabdruck (SHA-256)</label>
+  <p id="tlsFp" data-dyn style="font-family:monospace;font-size:12px;word-break:break-all">-</p>
+  <p id="tlsWarn" data-dyn style="color:var(--err);font-size:12px"></p>
+  <div class="actions">
+    <button class="sec" onclick="location.href='/api/tls/certificate.pem'">Herunterladen</button>
+    <button class="sec" onclick="renewTls()">Neu erstellen</button>
+    <button class="sec" onclick="$('tlsFile').click()">Eigenes hochladen</button>
+    <input type="file" id="tlsFile" accept=".pem,.crt,.cer,.key" multiple style="display:none"
+           onchange="uploadTls()">
+    <button class="sec" onclick="tlsDlg.close()">Schließen</button>
+  </div>
+  <p id="tlsOwn"><small>Dieses Zertifikat wurde hochgeladen. Das Gerät erneuert es nicht
+  selbst, vor dem Ablauf muss ein neues hochgeladen werden. „Neu erstellen“
+  entfernt es und kehrt zu einem selbst erstellten zurück.</small></p>
+  <p id="tlsSelf"><small>Das Gerät hat dieses Zertifikat selbst erstellt, deshalb warnt der
+  Browser beim ersten Aufruf. Derselbe Fingerabdruck steht beim Start im
+  Protokoll und auf der seriellen Konsole: Stimmt er mit dem im Browser
+  überein, ist die Verbindung echt. Wer die Warnung loswerden will, lädt das
+  Zertifikat herunter und nimmt es im Betriebssystem oder Browser als
+  vertrauenswürdig auf. Kurz vor dem Ablauf erneuert das Gerät es
+  selbst.</small></p>
+  <p><small>Ein eigenes Zertifikat braucht die Kette und den privaten Schlüssel als
+  PEM, in einer Datei oder in mehreren zugleich ausgewählten.</small></p>
 </dialog>
 
 <dialog id="certDlg">
@@ -1741,16 +1771,59 @@ const EN = {
   'User name (empty leaves the dashboard open)',
 'Passwort (mindestens 8 Zeichen)':'Password (at least 8 characters)',
 'Gespeichert. Jetzt neu starten?':'Saved. Restart now?',
-['Digest-Verfahren: Das Passwort wird nicht im Klartext übertragen. Alles '
-+ 'andere schon – ohne HTTPS schützt das vor unbefugtem Zugriff im Netz, '
-+ 'nicht vor Mitlesen. Wirkt nach einem Neustart. Setzbar nur, wenn ein '
-+ 'Taster auf Werkeinstellungen liegt: Das ist der einzige Weg zurück, wenn '
-+ 'das Passwort verloren geht.']:
-  'Digest scheme: the password never crosses the wire in clear. Everything '
-+ 'else does - without HTTPS this keeps others out, it does not stop anyone '
-+ 'reading along. Takes effect after a restart. Can only be set while a '
-+ 'button is assigned to the factory reset: that is the only way back in if '
-+ 'the password is lost.',
+['Das Gerät speichert nur einen Hash des Passworts. Wirkt nach einem Neustart. '
++ 'Setzbar nur, wenn ein Taster auf Werkeinstellungen liegt: Das ist der einzige '
++ 'Weg zurück, wenn das Passwort verloren geht.']:
+  'The device stores only a hash of the password. Takes effect after a restart. '
++ 'Can only be set while a button is assigned to the factory reset: that is the '
++ 'only way back in if the password is lost.',
+'HTTPS-Zertifikat':'HTTPS certificate', 'Ausgestellt für':'Issued for',
+'Gültig':'Valid', 'bis':'until', 'HTTPS-Verbindungen':'HTTPS connections',
+'Fingerabdruck (SHA-256)':'Fingerprint (SHA-256)',
+'Neu erstellen':'Create anew', 'offen, höchstens':'open, at most',
+'neu ausgehandelt':'negotiated', 'wiederaufgenommen':'resumed',
+'abgewiesen':'turned away', 'gescheitert':'failed',
+['Das Gerät hat dieses Zertifikat selbst erstellt, deshalb warnt der Browser beim '
++ 'ersten Aufruf. Derselbe Fingerabdruck steht beim Start im Protokoll und auf der '
++ 'seriellen Konsole: Stimmt er mit dem im Browser überein, ist die Verbindung '
++ 'echt. Wer die Warnung loswerden will, lädt das Zertifikat herunter und nimmt es '
++ 'im Betriebssystem oder Browser als vertrauenswürdig auf. Kurz vor dem Ablauf '
++ 'erneuert das Gerät es selbst.']:
+  'The device made this certificate itself, which is why the browser warns on the '
++ 'first visit. The same fingerprint is written to the log and the serial console '
++ 'at startup: if it matches the one in the browser, the connection is genuine. To '
++ 'get rid of the warning, download the certificate and add it as trusted in the '
++ 'operating system or browser. The device renews it on its own shortly before it '
++ 'expires.',
+'Der Gerätename hat sich geändert und steht nicht im Zertifikat.':
+  'The device name has changed and is not in the certificate.',
+['Neues Zertifikat erstellen?\n\nDer Browser warnt danach noch einmal, und ein '
++ 'als vertrauenswürdig aufgenommenes Zertifikat muss ersetzt werden.']:
+  'Create a new certificate?\n\nThe browser will warn once more, and a certificate '
++ 'added as trusted has to be replaced.',
+'Zertifikat konnte nicht erstellt werden.':'Could not create a certificate.',
+'Ausgestellt von':'Issued by', 'dem Gerät selbst':'the device itself',
+'Eigenes hochladen':'Upload your own',
+['Dieses Zertifikat wurde hochgeladen. Das Gerät erneuert es nicht selbst, vor dem '
++ 'Ablauf muss ein neues hochgeladen werden. „Neu erstellen“ entfernt es und kehrt '
++ 'zu einem selbst erstellten zurück.']:
+  'This certificate was uploaded. The device does not renew it, a new one has to be '
++ 'uploaded before it expires. “Create anew” removes it and goes back to one made '
++ 'by the device.',
+['Ein eigenes Zertifikat braucht die Kette und den privaten Schlüssel als PEM, in '
++ 'einer Datei oder in mehreren zugleich ausgewählten.']:
+  'Your own certificate needs the chain and the private key as PEM, in one file or '
++ 'in several selected together.',
+'Das Zertifikat gilt nicht für den Namen, unter dem diese Seite geöffnet ist.':
+  'The certificate is not valid for the name this page was opened with.',
+'Das Zertifikat läuft in weniger als einer Woche ab oder ist abgelaufen.':
+  'The certificate expires in less than a week or has expired.',
+['Hochgeladenes Zertifikat entfernen?\n\nDas Gerät erstellt wieder ein eigenes, und '
++ 'der Browser warnt davor.']:
+  'Remove the uploaded certificate?\n\nThe device goes back to making its own, and the '
++ 'browser will warn about it.',
+'Zertifikat übernommen. Es gilt für:':'Certificate accepted. It is valid for:',
+'Zertifikat nicht übernommen':'Certificate not accepted',
 ['Erst einen Taster auf Werkeinstellungen legen - sonst gibt es kein '
 + 'Zurueck.']:
   'Assign a button to the factory reset first - otherwise there is no way '
@@ -2561,6 +2634,84 @@ async function saveAuth(){
 
   authDlg.close();
   if(confirm(t('Gespeichert. Jetzt neu starten?'))) doReboot();
+}
+
+async function openTls(){
+  let c;
+  try {
+    const r = await fetch('/api/tls');
+    c = await r.json();
+    if(!c.available) throw 0;
+  } catch(e){ alert(t('Zertifikat nicht lesbar.')); return; }
+
+  const day = s => new Date(s * 1000).toLocaleDateString(LANG);
+  const n = c.connections;
+  $('tlsNames').textContent = c.names.join(', ');
+  $('tlsValid').textContent = day(c.not_before) + ' ' + t('bis') + ' ' + day(c.not_after);
+  $('tlsConn').textContent = n.active + ' ' + t('offen, höchstens') + ' ' + n.max;
+  $('tlsConn').title = n.full + ' ' + t('neu ausgehandelt') + ' (max. ' + n.max_full_ms + ' ms), '
+      + n.resumed + ' ' + t('wiederaufgenommen') + ' (max. ' + n.max_resumed_ms + ' ms), '
+      + n.failed + ' ' + t('gescheitert') + ', ' + n.rejected + ' ' + t('abgewiesen');
+  $('tlsFp').textContent = c.sha256;
+
+  tlsUploaded = c.uploaded;
+  $('tlsIssuer').textContent = c.uploaded ? c.issuer : t('dem Gerät selbst');
+  $('tlsOwn').style.display  = c.uploaded ? '' : 'none';
+  $('tlsSelf').style.display = c.uploaded ? 'none' : '';
+
+  // Ein eigenes Zertifikat gilt meist für einen Namen, den das Gerät nicht
+  // kennt. Ob er passt, zeigt nur die Adresse, unter der die Seite offen ist.
+  const host = location.hostname.toLowerCase();
+  const covers = c.uploaded
+      ? c.names.map(n => n.toLowerCase()).some(n => n === host
+          || (n.startsWith('*.') && host.replace(/^[^.]+/, '*') === n))
+      : c.covers_name;
+  $('tlsWarn').textContent =
+      c.uploaded && c.not_after - Date.now() / 1000 < 7 * 86400
+        ? t('Das Zertifikat läuft in weniger als einer Woche ab oder ist abgelaufen.')
+      : covers ? ''
+      : c.uploaded ? t('Das Zertifikat gilt nicht für den Namen, unter dem diese Seite geöffnet ist.')
+      : t('Der Gerätename hat sich geändert und steht nicht im Zertifikat.');
+  if(!tlsDlg.open) tlsDlg.showModal();
+}
+
+let tlsUploaded = false;
+
+async function uploadTls(){
+  const input = $('tlsFile');
+  if(!input.files.length) return;
+
+  const fd = new FormData();
+  for(const f of input.files) fd.append('pem', f);
+  input.value = ''; // dieselbe Datei noch einmal wählen können
+
+  let c = {};
+  try {
+    const r = await fetch('/api/tls/certificate', {method:'POST', body:fd});
+    c = await r.json();
+    if(!r.ok) throw 0;
+  } catch(e){
+    alert(t('Zertifikat nicht übernommen') + (c.error ? ':\n\n' + c.error : '.'));
+    return;
+  }
+
+  alert(t('Zertifikat übernommen. Es gilt für:') + '\n\n' + c.names.join('\n'));
+  location.reload();
+}
+
+async function renewTls(){
+  if(!confirm(tlsUploaded
+      ? t('Hochgeladenes Zertifikat entfernen?\n\nDas Gerät erstellt wieder ein eigenes, und '
+        + 'der Browser warnt davor.')
+      : t('Neues Zertifikat erstellen?\n\nDer Browser warnt danach noch einmal, und ein '
+        + 'als vertrauenswürdig aufgenommenes Zertifikat muss ersetzt werden.'))) return;
+  try {
+    const r = await fetch('/api/tls/renew', {method:'POST'});
+    if(!r.ok) throw 0;
+    // Hintergrundabrufe scheitern am neuen Zertifikat, erst ein Seitenaufruf
+    // bietet an, es anzunehmen.
+    location.reload();
+  } catch(e){ alert(t('Zertifikat konnte nicht erstellt werden.')); }
 }
 
 async function setKeep(){
@@ -4912,9 +5063,9 @@ async function pollUpdate(){
 /*
  * SHA-256 im Browser.
  *
- * crypto.subtle gibt es nur im "secure context" - also HTTPS oder localhost.
- * Über http://<IP>/ ist die API schlicht nicht vorhanden. Dann bleibt nur
- * die manuelle Eingabe des Hashes.
+ * crypto.subtle gibt es nur im "secure context" - also über HTTPS. Im
+ * Einrichtungs-Accesspoint, der bei HTTP bleibt, ist die API schlicht nicht
+ * vorhanden. Dann bleibt nur die manuelle Eingabe des Hashes.
  */
 const CAN_HASH = !!(window.crypto && window.crypto.subtle);
 

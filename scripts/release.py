@@ -3,7 +3,7 @@
 Run by hand, not by PlatformIO:
 
     python scripts/release.py            # alle Umgebungen
-    python scripts/release.py -e esp32dev -e esp32s3
+    python scripts/release.py -e esp32s3
     python scripts/release.py --no-build # nur einsammeln, was schon gebaut ist
 
 Result in release/:
@@ -13,11 +13,8 @@ Result in release/:
 
 The manifest is keyed by chip family, mirroring UPDATE_CHIP_KEY in
 src/ota_service.cpp - a device only ever looks up its own family. Two
-environments of the same family (esp32dev and esp32dev_8mb) therefore cannot
+environments of the same family (esp32s3 and esp32s3_trace) therefore cannot
 both appear; the canonical one wins and the other is only written as a file.
-That is on purpose: the 8 MB variants differ from their 4 MB counterparts in
-the partition table, and a partition table is not something an update can
-change.
 """
 
 import argparse
@@ -36,10 +33,6 @@ RELEASE_DIR = os.path.join(ROOT, "release")
 # Same mapping as UPDATE_CHIP_KEY in src/ota_service.cpp. Keep them in step:
 # a key the firmware does not ask for makes the update look misconfigured.
 CHIP_KEYS = {
-    "esp32dev": "ESP32",
-    "esp32c3": "ESP32-C3",
-    "esp32c6": "ESP32-C6",
-    "esp32s2": "ESP32-S2",
     "esp32s3": "ESP32-S3",
 }
 

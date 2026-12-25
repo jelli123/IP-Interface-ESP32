@@ -36,35 +36,36 @@ NCN5130-Transceiver; hier sitzt stattdessen ein Selfbus-Interface am UART.
 | Auslastung | TP1-Buslast, Kern-0-Last und Hauptschleifen-Last, mit Spitzenwertmarker |
 | Betriebsstunden | zählen über Neustarts und Stromausfälle hinweg weiter |
 | Busmonitor | Telegramme beider Seiten im PSRAM, mit Filter und Trigger |
-| mDNS | `http://sbip.local` |
+| HTTPS | Dashboard und API nur verschlüsselt, mit selbst erzeugtem oder eigenem Zertifikat |
+| mDNS | `https://sbip.local` |
 | CSRF-Schutz | Origin-Prüfung auf allen schreibenden Endpunkten |
 
 ---
 
-## Unterstützte ESP32-Varianten
+## Unterstützte Hardware
 
-| Chip | Env | Anmerkung |
-|---|---|---|
-| ESP32 (WROOM/WROVER) | `esp32dev` | Dual-Core, 3 UARTs |
-| ESP32-S3 | `esp32s3` | Dual-Core, viel RAM – die komfortabelste Wahl |
-| ESP32-C3 | `esp32c3` | Single-Core RISC-V, ausreichend |
-| ESP32-C6 | `esp32c6` | Single-Core RISC-V, WiFi 6 |
-| ESP32-S2 | `esp32s2` | funktioniert, Single-Core, kein BLE |
-| ESP32-H2 | — | **nicht möglich**, kein WLAN (nur 802.15.4 + BLE) |
-| ESP8266 | — | nicht unterstützt (RAM, UART-Anzahl) |
+Der **ESP32-S3 mit PSRAM und mindestens 8 MB Flash**, etwa ein Modul N8R8 oder
+N16R8. Umgebung: `esp32s3`.
 
-Die Bindung entsteht über `ARDUINO_ARCH_ESP32` in `esp32_platform.h` des
-KNX-Stacks – grundsätzlich läuft jedes Arduino-ESP32-Ziel mit WLAN.
+Andere Varianten gehen nicht mehr, seit Dashboard und API über HTTPS laufen:
 
-**Anforderungen:** ein freier Hardware-UART für KNX (getrennt vom Debug-/USB-
-Port), WLAN, ≥ 4 MB Flash für das Dual-OTA-Layout (siehe *Flash-Größe und
-Partitionslayout*).
+| Grenze | Warum |
+|---|---|
+| ab 8 MB Flash | Das Image ist rund 2 MB groß und passte gerade noch in einen Slot des alten 4-MB-Layouts. Für alles Weitere war dort kein Platz. |
+| PSRAM | Jede HTTPS-Verbindung braucht rund 40 KB, ein Browser öffnet bis zu sechs zugleich. Im internen RAM wären es zwei. |
 
-**Zur Kernanzahl:** Auf Single-Core-Varianten teilen sich WLAN-Stack und
-`loop()` einen Kern. Das ist unkritisch, weil das SB-Interface das zeitkritische
-TP1-Bit-Timing und die ACK-Erzeugung selbst übernimmt – genau der Vorteil dieser
-Architektur gegenüber einem direkt angebundenen Transceiver. Der ESP32 sieht nur
-noch einen Bytestrom mit 19200 Baud, ab Emulator 0.11 mit 115200 Baud.
+ESP32 (WROOM/WROVER), S2, C3 und C6 sind deshalb aus der
+[platformio.ini](platformio.ini) entfallen. Die letzte Firmware für sie ist
+die vor dieser Änderung.
+
+**Anforderungen:** ein freier Hardware-UART für KNX, getrennt vom Debug- und
+USB-Port.
+
+**Zu den zwei Kernen:** Netzwerk, Webserver und die Verschlüsselung laufen auf
+Kern 0, `loop()` mit dem KNX-Stack auf Kern 1. Das zeitkritische TP1-Bit-Timing
+und die ACK-Erzeugung übernimmt ohnehin das SB-Interface – genau der Vorteil
+dieser Architektur gegenüber einem direkt angebundenen Transceiver. Der ESP32
+sieht nur noch einen Bytestrom mit 19200 Baud, ab Emulator 0.11 mit 115200 Baud.
 
 ---
 
@@ -126,18 +127,14 @@ KNX-Busnetzteil des Selfbus-Interfaces ist für die WLAN-Stromspitzen (bis
 TULX32 mit deaktiviertem Brownout-Detector, reduziertem CPU-Takt und 1,5 s
 Kondensator-Ladezeit – diese Krücken sind hier bewusst nicht übernommen.
 
-### Pin-Belegung der vorkonfigurierten Boards
+### Pin-Belegung
 
 | Env | Board | KNX-UART | RX / TX | LED | Taster |
 | --- | --- | --- | --- | --- | --- |
-| `esp32dev` | ESP32-WROOM | UART2 | 16 / 17 | 2 | 0 |
 | `esp32s3` | ESP32-S3-DevKitC | UART1 | 18 / 17 | 48 (SK6812) | 0 |
-| `esp32c3` | XIAO ESP32-C3 | UART1 | 20 / 21 | 4 (low-aktiv) | 9 |
-| `esp32c6` | ESP32-C6-DevKitC | UART1 | 5 / 4 | – | 9 |
-| `esp32s2` | ESP32-S2-Saola | UART1 | 18 / 17 | 15 | 0 |
 
-Auf dem **S3-** und dem **C6-DevKitC** gibt es keine einfache LED, sondern
-eine **SK68/WS2812-RGB-LED**. Die braucht ein getaktetes serielles Protokoll;
+Auf dem **S3-DevKitC** gibt es keine einfache LED, sondern eine
+**SK68/WS2812-RGB-LED**. Die braucht ein getaktetes serielles Protokoll;
 `digitalWrite()` bleibt dort ohne sichtbare Wirkung. Das Profil des S3 legt
 sie deshalb als adressierbare LED an, siehe *Taster und LEDs*.
 
@@ -148,14 +145,8 @@ sie deshalb als adressierbare LED an, siehe *Taster und LEDs*.
 > v1.1-Boards wirkungslos bleibt. Die Vorgabe hier ist 48; bleibt die LED
 > dunkel, im Dashboard auf 38 umstellen – ohne Neubau.
 
-Beim XIAO C3 ist GPIO 4 herausgeführt, aber unbestückt – dort gehört eine
-eigene LED mit Vorwiderstand hin.
-
-I2C für die optionale RTC: `esp32dev` 21/22, `esp32s2`/`esp32s3` 8/9,
-`esp32c3`/`esp32c6` 6/7.
-
-SPI für den optionalen W5500: `esp32dev` 18/19/23, CS 5; `esp32s2`/`esp32s3`
-12/13/11, CS 10. Bei `esp32c3`/`esp32c6` nicht belegt – siehe *Ethernet*.
+I2C für die optionale RTC: 8/9. SPI für den optionalen W5500: 12/13/11, CS 10,
+siehe *Ethernet*.
 
 Anpassung über die `-DSBIP_*`-Flags in [platformio.ini](platformio.ini).
 
@@ -592,14 +583,15 @@ build_flags = -DBOARD_HAS_PSRAM
 Der Preis sind **GPIO 35, 36 und 37**: Über die spricht das Modul mit dem
 PSRAM, für alles andere sind sie damit weg.
 
-Die Firmware **braucht** kein PSRAM – sie belegt rund 56 KB der 320 KB
-internen RAMs. Allokationen bis 4 KB bleiben ohnehin intern
+Die Firmware startet auch ohne PSRAM, lässt dann aber nur **zwei**
+HTTPS-Verbindungen zugleich zu, mit PSRAM zwölf. Für ein Dashboard im Browser
+ist das zu wenig. Allokationen bis 4 KB bleiben ohnehin intern
 (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`). Der RMT-Puffer der LED-Kette wird
 zusätzlich ausdrücklich intern angefordert: Der Treiber liest ihn aus einem
 Interrupt, und PSRAM ist nicht erreichbar, solange der Flash-Cache aus ist.
 
-Genutzt wird es für den **Protokollpuffer** und den **Busmonitor**, siehe
-unten.
+Genutzt wird es für die **HTTPS-Verbindungen**, den **Protokollpuffer** und den
+**Busmonitor**, siehe unten.
 
 ### PSRAM aufteilen
 
@@ -614,10 +606,10 @@ Speicheraufteilung*), mit Schiebereglern und einem gestapelten Balken.
 | Protokoll | `log_kib` | 512 KiB |
 | Busmonitor | `monitor_kib` | 384 KiB |
 
-Die Summe wird auf `PSRAM − 256 KiB` **gekappt** – die Reserve
-(`HW_PSRAM_RESERVE_KIB` in [src/hw_config.h](src/hw_config.h)) geht an
-TLS-Handshakes und den Zwischenspeicher des Firmware-Updates. Ein Heap, der
-erst beim Start des Updates voll ist, ist ein schlechter Ort für diese
+Die Summe wird auf `PSRAM − 640 KiB` **gekappt** – die Reserve
+(`HW_PSRAM_RESERVE_KIB` in [src/hw_config.h](src/hw_config.h)) geht an die
+HTTPS-Verbindungen, zwölf zu je rund 40 KB, und den Zwischenspeicher des
+Firmware-Updates. Ein Heap, der erst beim Start des Updates voll ist, ist ein schlechter Ort für diese
 Erkenntnis. Das Formular weicht schon beim Tippen aus, statt beim Speichern zu
 meckern.
 
@@ -632,7 +624,7 @@ RAM, ohne Monitorring entfällt der Busmonitor. Beides wirkt erst nach einem
 Neustart.
 
 Ohne PSRAM bleiben die Werte folgenlos – sie werden trotzdem angenommen und
-gespeichert, damit ein Profil zwischen einem WROOM und einem WROVER hin- und
+gespeichert, damit ein Profil zwischen Modulen mit und ohne PSRAM hin- und
 hergeschoben werden kann.
 
 > `LogBuffer::begin()` muss laufen, bevor irgendetwas loggen kann – also
@@ -1155,36 +1147,37 @@ bauen alle Ziele neu, nicht nur das geänderte.
 ### Bauen
 
 ```
-pio run                 # alle Ziele
-pio run -e esp32dev     # nur eines
+pio run -e esp32s3
 ```
+
+**`patch_asynctcp.py`** hängt TLS zwischen AsyncTCP und den Webserver und passt
+dafür zu genau einer Version, `AsyncTCP @ 3.6.1`. Stimmt der Quelltext nicht,
+bricht der Build ab, statt eine Firmware ohne Verschlüsselung zu liefern.
 
 Der Pre-Script [scripts/version_bump.py](scripts/version_bump.py) erzeugt
 `src/build_info.h` mit Buildnummer und Git-Hash.
 
-### Alle Varianten bauen und ablegen
+### Image bauen und ablegen
 
 [scripts/release.py](scripts/release.py) baut die Umgebungen, benennt die
 Images nach Umgebung und Version und schreibt das passende Manifest daneben:
 
 ```powershell
-python scripts\release.py                        # alle Umgebungen
-python scripts\release.py -e esp32dev -e esp32s3 # nur diese
-python scripts\release.py --no-build             # nur einsammeln
+python scripts\release.py                  # alle Umgebungen
+python scripts\release.py -e esp32s3       # nur diese
+python scripts\release.py --no-build       # nur einsammeln
 ```
 
 ```bash
 python scripts/release.py
-python scripts/release.py -e esp32dev -e esp32s3
+python scripts/release.py -e esp32s3
 python scripts/release.py --no-build
 ```
 
 Ergebnis in `release/`:
 
 ```
-firmware_esp32dev_0.1.0.bin
-firmware_esp32s3_0.1.0.bin
-…
+firmware_esp32s3_<Version>.bin
 manifest.json
 ```
 
@@ -1196,61 +1189,50 @@ gehört die Versionsnummer erhöht, bevor gebaut wird.
 
 Das Manifest ist nach **Chipfamilie** geschlüsselt, genau wie
 `UPDATE_CHIP_KEY` in [src/ota_service.cpp](src/ota_service.cpp) – ein Gerät
-sucht immer nur seinen eigenen Eintrag. Die 8-MB-Umgebungen bekommen deshalb
-eine Datei, aber **keinen** Manifest-Eintrag: Sie unterscheiden sich von ihren
-4-MB-Gegenstücken allein in der Partitionstabelle, und die kann ein Update
-ohnehin nicht ändern.
+sucht immer nur seinen eigenen Eintrag. `esp32s3_trace` bekommt deshalb eine
+Datei, aber **keinen** Manifest-Eintrag: Den hat schon `esp32s3`.
 
 Die Buildnummer steht als `build` im Manifest. Das Gerät liest sie nicht, aber
 sie beantwortet später die Frage, welcher Stand das eigentlich war. Sie steigt
-pro Umgebung, ein Lauf über fünf Ziele verbraucht also fünf Nummern.
+pro Umgebung, ein Lauf über beide verbraucht also zwei Nummern.
 
 > Binärdateien im Repository lassen es wachsen. Wer das vermeiden will, hängt
 > dieselben Dateien an ein **GitHub-Release** und trägt dessen Download-URL als
 > `update_url` ein – das Manifest bleibt unverändert, nur die Adresse ändert
 > sich.
 
-### Flash-Größe und Partitionslayout
+### Partitionslayout
 
-Vorgabe ist [partitions_4mb_ota.csv](partitions_4mb_ota.csv): zwei App-Slots zu
-je 1,94 MB, dazu `nvs`, `otadata`, `knxcfg` und `coredump`. Für Module mit 8 MB
-gibt es [partitions_8mb_ota.csv](partitions_8mb_ota.csv) mit doppelt großen
-Slots und dazu fertige Umgebungen:
+[partitions_8mb.csv](partitions_8mb.csv) belegt 8 MB. Auf Modulen mit 16 MB gilt
+dieselbe Tabelle, der Rest bleibt frei.
 
-```
-pio run -e esp32dev_8mb
-pio run -e esp32s3_8mb
-pio run -e esp32c6_8mb
-```
+| Partition | Adresse | Größe | Inhalt |
+| --- | --- | --- | --- |
+| `nvs` | `0x9000` | 20 KiB | WLAN-Zugang, Hardware-Profil, Einstellungen |
+| `otadata` | `0xe000` | 8 KiB | welcher App-Slot startet |
+| `app0` | `0x10000` | 3968 KiB | Firmware |
+| `knxcfg` | `0x3F0000` | 32 KiB | ETS-Programmierung |
+| `coredump` | `0x3F8000` | 32 KiB | Speicherabbild nach einem Absturz |
+| `app1` | `0x400000` | 3968 KiB | Firmware, zweiter Slot |
+| `certs` | `0x7E0000` | 64 KiB | Zertifikat und Schlüssel für HTTPS |
 
-Sie erben alles vom jeweiligen 4-MB-Ziel und ändern nur die Tabelle und
-`board_upload.flash_size`. Dieselben drei Zeilen machen jede andere Umgebung
-zur 8-MB-Variante.
+Zwei vollständige Slots sind Absicht: Nur mit ihnen gibt es ein Update über das
+Netz und den Rollback, der ein fehlerhaftes Update abfängt.
+
+#### Umstieg von einer Firmware mit altem Layout
 
 > **Der Wechsel geht nicht über OTA.** Die Partitionstabelle liegt außerhalb
-> jeder Partition und wird nur von esptool geschrieben; ein Gerät im 4-MB-Layout
-> muss dafür über USB geflasht werden. `nvs` bleibt bei `0x9000` – WLAN-Zugang
-> und Hardware-Profil überstehen das. `knxcfg` wandert von `0x3F0000` nach
-> `0x7F0000` und ist danach leer: **das Gerät muss in der ETS neu programmiert
-> werden.**
+> jeder Partition und wird nur über USB geschrieben.
 
-#### Warum 2 MB nicht geht
+| Bisheriges Layout | Was das einmalige Flashen über USB übrig lässt |
+| --- | --- |
+| 4 MB (`esp32s3`) | alles: `nvs` und `knxcfg` liegen an denselben Adressen |
+| 8 MB (`esp32s3_8mb`) | `nvs`. `knxcfg` lag bei `0x7F0000` und ist danach leer: **das Gerät muss in der ETS neu programmiert werden.** |
 
-Es gibt keinen Trick. OTA braucht zwei Slots, die jeder ein *vollständiges*
-Image aufnehmen; diese Firmware ist rund 1,6 MB groß. In 2 MB bleiben nach
-Bootloader, Partitionstabelle, `nvs` und `otadata` etwa 1,87 MB für alles
-Weitere – genug für **ein** Image, nicht für zwei.
-
-Möglich wäre also nur eine einzelne App-Partition ohne OTA. Damit entfällt
-zugleich der Rollback, der ein fehlerhaftes Update abfängt – die
-Anti-Brick-Eigenschaft aus der Übersicht oben ist genau dieses zweite Slot.
-Über USB bleibt das Gerät natürlich flashbar. Der Tausch lautet also „kein
-Fernupdate und kein Rollback" gegen „halber Flash", und deshalb ist dafür
-keine Umgebung vorbereitet.
-
-Die Größe selbst lässt sich nicht nennenswert drücken: Arduino-Core, WLAN,
-lwIP, Mbed TLS, der asynchrone Webserver und der KNX-Stack machen den
-Löwenanteil aus, und keiner davon ist optional.
+Solange das Image in den alten Slot passt, lässt sich diese Firmware auch ohne
+neue Tabelle per OTA einspielen. Das Zertifikat liegt dann mit in `nvs`. Es ist
+eine Übergangslösung: Beim nächsten Zuwachs passt das Image nicht mehr in das
+alte 4-MB-Layout.
 
 ### Bewusst *nicht* gesetzte Build-Flags
 
@@ -1287,7 +1269,7 @@ Board anschließen, Port prüfen, flashen:
 
 ```
 pio device list
-pio run -e esp32dev -t upload
+pio run -e esp32s3 -t upload
 pio device monitor
 ```
 
@@ -1296,8 +1278,8 @@ PlatformIO wählt den Port selbst, wenn nur ein Gerät angeschlossen ist; sonst
 [platformio.ini](platformio.ini) setzen.
 
 Bleibt der Chip stumm (`Failed to connect`), BOOT-Taste gedrückt halten,
-EN/RST kurz drücken, BOOT loslassen. Boards mit nativem USB (C3, C6, S2, S3)
-melden sich nach dem Flashen mit einer neuen Port-Nummer.
+EN/RST kurz drücken, BOOT loslassen. Am nativen USB-Anschluss meldet sich das
+Board nach dem Flashen mit einer neuen Port-Nummer.
 
 ### Manuell mit esptool
 
@@ -1307,42 +1289,32 @@ dem ersten OTA-Update in die falsche Partition:
 
 ```bash
 # Linux/macOS
-esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 \
+esptool.py --chip esp32s3 --port /dev/ttyUSB0 --baud 460800 \
   --before default-reset --after hard-reset \
-  write-flash -z --flash-mode dio --flash-freq 40m --flash-size detect \
-  0x1000  .pio/build/esp32dev/bootloader.bin \
-  0x8000  .pio/build/esp32dev/partitions.bin \
+  write-flash -z --flash-mode dio --flash-freq 80m --flash-size detect \
+  0x0     .pio/build/esp32s3/bootloader.bin \
+  0x8000  .pio/build/esp32s3/partitions.bin \
   0xe000  ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
-  0x10000 .pio/build/esp32dev/firmware.bin
+  0x10000 .pio/build/esp32s3/firmware.bin
 ```
 
 ```powershell
 # Windows (PowerShell) - Backtick als Zeilenfortsetzung
 $fw = "$env:USERPROFILE\.platformio\packages\framework-arduinoespressif32"
-esptool.py --chip esp32 --port COM5 --baud 460800 `
+esptool.py --chip esp32s3 --port COM5 --baud 460800 `
   --before default-reset --after hard-reset `
-  write-flash -z --flash-mode dio --flash-freq 40m --flash-size detect `
-  0x1000  .pio\build\esp32dev\bootloader.bin `
-  0x8000  .pio\build\esp32dev\partitions.bin `
+  write-flash -z --flash-mode dio --flash-freq 80m --flash-size detect `
+  0x0     .pio\build\esp32s3\bootloader.bin `
+  0x8000  .pio\build\esp32s3\partitions.bin `
   0xe000  "$fw\tools\partitions\boot_app0.bin" `
-  0x10000 .pio\build\esp32dev\firmware.bin
+  0x10000 .pio\build\esp32s3\firmware.bin
 ```
 
 Liegt `esptool.py` nicht im Pfad, steckt es in der PlatformIO-Umgebung:
 `~/.platformio/packages/tool-esptoolpy/esptool.py` – dann mit dem Python aus
 `~/.platformio/penv` aufrufen.
 
-Der Bootloader-Offset ist chipabhängig, alles andere ist identisch:
-
-| Ziel | `--chip` | bootloader.bin | partitions.bin | boot_app0.bin | firmware.bin |
-| --- | --- | --- | --- | --- | --- |
-| `esp32dev` | `esp32` | **0x1000** | 0x8000 | 0xe000 | 0x10000 |
-| `esp32s2` | `esp32s2` | **0x1000** | 0x8000 | 0xe000 | 0x10000 |
-| `esp32c3` | `esp32c3` | **0x0** | 0x8000 | 0xe000 | 0x10000 |
-| `esp32c6` | `esp32c6` | **0x0** | 0x8000 | 0xe000 | 0x10000 |
-| `esp32s3` | `esp32s3` | **0x0** | 0x8000 | 0xe000 | 0x10000 |
-
-Den exakten Aufruf für ein Ziel zeigt `pio run -e <ziel> -t upload -v`.
+Den exakten Aufruf zeigt `pio run -e esp32s3 -t upload -v`.
 
 ### Danach: nur noch `firmware.bin`
 
@@ -1360,7 +1332,8 @@ Bootloader-Rollback fängt ein defektes Image auf. Siehe
    Access Point** `SB-IP AP xxxx`. Verbinden → Captive Portal erscheint
    (sonst `http://192.168.4.1`).
 3. Netzwerk auswählen, Passwort eingeben, verbinden. Das Gerät startet neu.
-4. Dashboard unter `http://sbip.local` oder der DHCP-Adresse.
+4. Dashboard unter `https://sbip.local` oder der DHCP-Adresse. Der Browser warnt
+   einmal vor dem Zertifikat, siehe *HTTPS*.
 5. In der ETS als KNXnet/IP-Schnittstelle programmieren.
 
 **Verborgene Netze.** Das Namensfeld ist ein Eingabefeld mit Vorschlagsliste,
@@ -1415,18 +1388,114 @@ der Name als Hostname endet. Ohne eigene Angabe gilt `SBIP_MDNS_HOSTNAME`.
 > daran nichts. Angezeigt wird er als *Name in der ETS* und in der
 > Kopfzeile.
 
+### HTTPS
+
+Dashboard und API gibt es nur verschlüsselt, auf Port 443. Port 80 leitet den
+Browser dorthin um. Aufrufe von `/api/…` lehnt er mit 403 ab, statt sie
+umzuleiten: Ein Skript hätte Passwort und Daten dann schon im Klartext
+geschickt.
+
+Ausgenommen ist der **Einrichtungs-Accesspoint**. Er bleibt bei HTTP, denn die
+Anmeldeseite, die das Telefon von selbst öffnet, zeigt keine Seite mit
+unbekanntem Zertifikat an. Das WLAN-Passwort geht dabei offen durch die Luft.
+
+**Das Zertifikat** erzeugt das Gerät selbst, wenn es keines hat: beim ersten
+Aufruf nach der Einrichtung, nach einem Werksreset und nach dem Update von einer
+Firmware ohne HTTPS. Dieser eine Aufruf dauert eine halbe Sekunde länger.
+Es gilt für den Gerätenamen, `<name>.local` und die IP-Adresse, 820 Tage lang;
+mehr als 825 nehmen Apple-Geräte nicht an. Bei gestellter Uhr erneuert es sich
+30 Tage vor dem Ablauf von selbst.
+
+Neu erstellen lässt es sich unter *HTTPS-Zertifikat* im Dashboard, etwa nach
+einem neuen Gerätenamen oder einer neuen Adresse. Schlüssel und Zertifikat
+wechseln dabei beide.
+
+**Die Warnung des Browsers** ist richtig: Für ein selbst erstelltes Zertifikat
+bürgt niemand. Wer sichergehen will, vergleicht beim ersten Mal den
+SHA-256-Fingerabdruck. Der Browser zeigt ihn in den Zertifikatsdetails, das
+Gerät schreibt ihn beim Erzeugen ins Protokoll. Dauerhaft verschwindet die
+Warnung, wenn das Zertifikat aus dem Dialog heruntergeladen und im Browser oder
+Betriebssystem als vertrauenswürdig eingetragen wird.
+
+Für Skripte:
+
+```bash
+curl -k -o sbip.pem https://sbip.local/api/tls/certificate.pem  # Fingerabdruck vergleichen
+curl --cacert sbip.pem https://sbip.local/api/status
+```
+
+#### Eigenes Zertifikat
+
+Ohne Warnung und ohne Import geht es mit einem Zertifikat, dessen Aussteller
+der Browser schon kennt: von einer eigenen CA im Haus oder von einer
+öffentlichen wie Let's Encrypt. Hochgeladen wird es im selben Dialog oder über
+die API.
+
+* **Format:** PEM, unverschlüsselt. Zertifikat, Zwischenzertifikate und privater
+  Schlüssel, in einer Datei oder in mehreren, Reihenfolge egal.
+* **Schlüssel:** EC mit P-256 oder P-384, oder RSA mit 2048 bis 4096 Bit. EC ist
+  die bessere Wahl: Ein vollständiger Verbindungsaufbau kostet das Gerät mit
+  P-256 rund 0,4 s, mit RSA 2048 0,7 s und mit RSA 4096 2 s. Solange warten alle
+  anderen Verbindungen des Dashboards, KNX dagegen nicht.
+* **Geprüft** wird vorher: ob Schlüssel und Kette zusammenpassen, ob es für
+  Server gilt und nicht abgelaufen ist. Stimmt etwas nicht, nennt das Gerät den
+  Grund und behält das bisherige.
+* **Erneuert** wird es nicht vom Gerät. Eine Woche vor dem Ablauf warnen Dialog
+  und Protokoll. „Neu erstellen“ entfernt es wieder.
+
+**Let's Encrypt, ohne Internet am Gerät.** Ein Rechner im LAN holt das
+Zertifikat und lädt es auf den Router. Nur dieser Rechner braucht Internet und
+den Zugang zum DNS-Anbieter, und das Gerät muss von außen nicht erreichbar
+sein. Voraussetzung ist eine eigene Domain, für `sbip.local` stellt keine
+öffentliche CA etwas aus.
+
+Mit [acme.sh](https://github.com/acmesh-official/acme.sh), das über hundert
+DNS-Anbieter kennt (hier IONOS):
+
+```bash
+acme.sh --issue --server letsencrypt --dns dns_ionos -d knx.example.org --keylength ec-256
+acme.sh --install-cert -d knx.example.org --ecc \
+  --fullchain-file /etc/sbip/chain.pem --key-file /etc/sbip/key.pem \
+  --reloadcmd /etc/sbip/upload.sh
+```
+
+`/etc/sbip/upload.sh` läuft danach nach jeder Erneuerung von selbst:
+
+```bash
+#!/bin/sh
+curl --fail --digest -u admin:passwort \
+  -F pem=@/etc/sbip/chain.pem -F pem=@/etc/sbip/key.pem \
+  https://knx.example.org/api/tls/certificate
+```
+
+Ohne Zugangsschutz am Gerät entfallen `--digest` und `-u`. Beim ersten Mal
+kennt `curl` das Zertifikat noch nicht: entweder im Dialog hochladen oder
+einmalig `-k` ergänzen.
+
+Der Name muss im LAN auf die Adresse des Geräts zeigen, am besten über den
+eigenen Router oder DNS-Server. Zeigt ein öffentlicher DNS-Eintrag auf eine
+private Adresse, blockieren das manche Router (bei der FRITZ!Box
+*DNS-Rebind-Schutz*, dort als Ausnahme eintragen).
+
+#### Technisches
+
+Gesprochen wird TLS 1.2 mit AES-GCM; das selbst erstellte Zertifikat hat einen
+P-256-Schlüssel. Zwölf Verbindungen sind zugleich möglich, weitere weist das
+Gerät ab. Zahl, Dauer der Handshakes und Fehler
+stehen in `/api/tls`.
+
+> Der Schlüssel liegt unverschlüsselt im Flash, wie die KNX-Schlüssel auch.
+> Siehe [SECURE.md](SECURE.md), *Schlüssel im Flash*.
+
 ### Zugangsschutz
 
 Optional, standardmäßig aus. Ist ein Benutzername mit Passwort gesetzt,
 verlangt **jede** Seite und jeder Endpunkt eine Anmeldung nach
 **Digest**-Verfahren (`AsyncAuthenticationMiddleware`).
 
-Was das leistet und was nicht: Das Passwort geht **nicht im Klartext** über
-die Leitung – anders als bei Basic-Auth. Alles andere schon. Ohne TLS, und
-HTTPS ist hier bewusst nicht umgesetzt, schützt das vor unbefugtem Zugriff
-durch andere im selben Netz, **nicht** vor jemandem, der den Verkehr
-mitschneidet. Für ein Gerät, das eine KNX-Anlage bedient, ist das der
-Unterschied zwischen offen und nicht offen.
+Die Verschlüsselung allein hält niemanden fern: Ohne Passwort bedient das Gerät
+jeder, der es im Netz erreicht. **Ins Internet gehört es in keinem Fall**, auch
+nicht mit Passwort. Von unterwegs führt der Weg über ein VPN.
 
 Gespeichert wird nur der Digest-Hash über Benutzername, Realm und Passwort,
 nicht das Passwort selbst. Der Realm ist Teil des Hashes – wird er geändert,
@@ -1456,12 +1525,14 @@ Die Vorgabe enthält **keinen** solchen Taster. Wer ein Passwort setzen will,
 legt ihn zuerst an – ein sehr langer Druck auf den vorhandenen Taster ist
 dafür die naheliegende Wahl.
 
-Ein separates API-Token gibt es bewusst nicht: Es wäre genauso mitlesbar wie
-das Passwort und ein zweiter Ort für Fehler.
+Ein separates API-Token gibt es bewusst nicht: Es könnte nichts, was das
+Passwort nicht kann, und wäre ein zweiter Ort für Fehler.
 
 ---
 
 ## REST-API
+
+Nur über HTTPS, siehe *HTTPS*. Im Einrichtungs-Accesspoint über HTTP.
 
 | Methode | Pfad | Wirkung |
 | --- | --- | --- |
@@ -1499,8 +1570,12 @@ das Passwort und ein zweiter Ort für Fehler.
 | POST | `/api/monitor/clear` | Ring leeren |
 | GET | `/api/monitor/frames` | Ausschnitt, `?from=` und `?max=` |
 | POST | `/api/auth` | `user=`, `password=` → Zugangsschutz |
+| GET | `/api/tls` | Zertifikat, Gültigkeit, Fingerabdruck, Zähler der Verbindungen |
+| GET | `/api/tls/certificate.pem` | das Zertifikat mit seiner Kette, ohne Schlüssel |
+| POST | `/api/tls/renew` | Schlüssel und Zertifikat neu erzeugen, ein eigenes entfernen |
+| POST | `/api/tls/certificate` | Multipart, PEM-Dateien mit Kette und Schlüssel → eigenes Zertifikat |
 | POST | `/api/reboot` | Neustart auslösen |
-| POST | `/api/factory` | **gesamte NVS-Partition löschen** und neu starten |
+| POST | `/api/factory` | **gesamte NVS-Partition und das Zertifikat löschen** und neu starten |
 | GET | `/api/time` | Zustand und Konfiguration des Zeitservers |
 | POST | `/api/time/config` | Konfiguration schreiben (Teilfelder erlaubt) |
 | POST | `/api/time/set` | `epoch` (UTC-Sekunden) → Uhr stellen |
@@ -1518,6 +1593,10 @@ das Passwort und ein zweiter Ort für Fehler.
 
 Alle `POST`-Endpunkte sind Origin-geprüft und im AP-Modus gesperrt (Ausnahme:
 `/api/wifi/connect`, sonst wäre keine Einrichtung möglich).
+
+Uploads (`/api/ota`, `/api/lpc/upload`, `/api/tls/certificate`) laufen
+einzeln. Ein zweiter zur selben Zeit bekommt 409, ein abgebrochener wird
+verworfen.
 
 ### Was die Endpunkte annehmen
 
@@ -1775,15 +1854,13 @@ Firmware bleibt unangetastet.
 Prüfsumme erzeugen:
 
 ```
-sha256sum .pio/build/esp32dev/firmware.bin      # Linux/macOS
+sha256sum .pio/build/esp32s3/firmware.bin       # Linux/macOS
 Get-FileHash firmware.bin -Algorithm SHA256     # PowerShell
 ```
 
-> **Browser-Einschränkung:** Das Dashboard berechnet den Hash automatisch,
-> aber `crypto.subtle` steht nur im *secure context* zur Verfügung – also über
-> HTTPS oder `localhost`. Beim üblichen Zugriff über `http://<IP>/` fehlt die
-> API. Dann bleibt das Eingabefeld für den manuell ermittelten Hash; das
-> Dashboard weist darauf hin.
+Das Dashboard berechnet den Hash beim Hochladen selbst. Der Browser stellt
+`crypto.subtle` dafür nur über HTTPS bereit. Im Einrichtungs-Accesspoint fehlt
+die Funktion, dort sind Uploads aber ohnehin gesperrt.
 
 ### Was das leistet – und was nicht
 
@@ -2491,16 +2568,16 @@ Deshalb stehen die Messpunkte fest in
 **Windows (PowerShell)**
 
 ```powershell
-& "$env:USERPROFILE\.platformio\penv\Scripts\platformio.exe" run -e esp32dev_trace
+& "$env:USERPROFILE\.platformio\penv\Scripts\platformio.exe" run -e esp32s3_trace
 ```
 
 **Linux**
 
 ```bash
-pio run -e esp32dev_trace
+pio run -e esp32s3_trace
 ```
 
-Das Ergebnis liegt in `.pio/build/esp32dev_trace/firmware.bin` und lässt sich
+Das Ergebnis liegt in `.pio/build/esp32s3_trace/firmware.bin` und lässt sich
 wie jede andere Firmware über das Dashboard einspielen. Die Ausgaben laufen
 durch das normale Protokoll, sind also dort lesbar.
 
@@ -2959,18 +3036,16 @@ Treiber pollt, und der Reset des Moduls hängt am eigenen RC-Glied. Wer sie
 verdrahtet, trägt die GPIO im Hardware-Profil unter `eth_irq` und `eth_rst`
 ein – ohne Neubau. Was sie bringen, steht unter *Die optionalen Leitungen*.
 
-Je nach Entwicklungsboard sind unterschiedliche GPIOs vorbelegt, weil die
-freien Pins woanders liegen:
+| W5500 | GPIO |
+| --- | --- |
+| SCK | 12 |
+| MISO | 13 |
+| MOSI | 11 |
+| SCS | 10 |
+| INT | −1 |
+| RST | −1 |
 
-| W5500 | `esp32dev` | `esp32s3` | `esp32s2` | `esp32c3` | `esp32c6` |
-| --- | --- | --- | --- | --- | --- |
-| SCK | 18 | 12 | 12 | – | – |
-| MISO | 19 | 13 | 13 | – | – |
-| MOSI | 23 | 11 | 11 | – | – |
-| SCS | 5 | 10 | 10 | – | – |
-| INT | −1 | −1 | −1 | – | – |
-| RST | −1 | −1 | −1 | – | – |
-| Vorgabe | aktiv | aktiv | aktiv | aus | aus |
+Ethernet ist in der Vorgabe aktiv.
 
 `3V3` und `GND` gehen in allen Fällen an 3,3 V und Masse. Das Modul zieht beim
 Link-Aufbau kurzzeitig deutlich über 100 mA – ein USB-Port am Entwicklungsboard
@@ -2988,11 +3063,6 @@ Leitungen für den Takt.
 Die Vorgaben stehen als `SBIP_ETH_*_PIN` in
 [platformio.ini](platformio.ini) und lassen sich zur Laufzeit über das
 Hardware-Profil überschreiben.
-
-**XIAO ESP32-C3** (`esp32c3`): Das Board führt nur elf GPIOs heraus, die
-bereits durch KNX-UART, I2C, LED und Taster belegt sind. Ethernet ist dort in
-der Vorgabe deaktiviert und lässt sich nur einschalten, wenn man dafür etwas
-anderes aufgibt.
 
 ### Die optionalen Leitungen INT und RST
 
@@ -3086,12 +3156,8 @@ die Schnittstelle unter den Füßen wegziehen.
 > in den Ethernet-Betrieb macht die Adresse nutzbar – dieselbe Adresse, denn
 > der Lease wird dabei nur erneuert.
 
-**ESP32-C6-DevKitC-1** (`esp32c6`): Freie Pins gibt es genug, aber keine
-Vorgabe – die Belegung hängt davon ab, welche Stiftleiste man benutzt. SCK,
-MISO, MOSI und SCS im Hardware-Profil eintragen, dann läuft es.
-
-Der Treiber ist immer einkompiliert, damit genau das möglich bleibt. Mit
-`-DSBIP_ETH_COMPILED=0` entfällt er vollständig (spart rund 40 KB), dann ist
+Der Treiber ist immer einkompiliert, damit sich Ethernet im Hardware-Profil
+ein- und ausschalten lässt. Mit `-DSBIP_ETH_COMPILED=0` entfällt er vollständig (spart rund 40 KB), dann ist
 Ethernet aber auch über die GUI nicht mehr aktivierbar.
 
 ### Wie die Erkennung funktioniert
@@ -3442,12 +3508,9 @@ Zum Aktivieren eine HTTPS-URL auf ein Manifest dieser Form eintragen:
 
 ```json
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "ota": {
-    "ESP32":    { "path": "firmware_esp32.bin",   "sha256": "…" },
-    "ESP32-S3": { "path": "firmware_esp32s3.bin", "sha256": "…" },
-    "ESP32-C3": { "path": "firmware_esp32c3.bin", "sha256": "…" },
-    "ESP32-C6": { "path": "firmware_esp32c6.bin", "sha256": "…" }
+    "ESP32-S3": { "path": "firmware_esp32s3.bin", "sha256": "…" }
   }
 }
 ```
@@ -3556,8 +3619,8 @@ nicht automatisch. Sinnvoll strukturiert:
 
 ```json
 {
-  "version": "0.2.0",
-  "ota": { "ESP32": { "path": "firmware_esp32.bin", "sha256": "…" } },
+  "version": "0.3.0",
+  "ota": { "ESP32-S3": { "path": "firmware_esp32s3.bin", "sha256": "…" } },
   "lpc": { "version": "2.0",
            "path": "tpuart2_emu.hex",
            "sha256": "…" }

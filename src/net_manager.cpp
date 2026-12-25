@@ -16,6 +16,7 @@
 #include "interface_config.h"
 #include "knx_link.h"
 #include "net_manager.h"
+#include "tls_cert.h"
 
 #include "log_buffer.h"
 NetManager netManager;
@@ -406,6 +407,7 @@ void NetManager::loop()
             sysLog.println("Factory reset - erasing NVS");
             Serial.flush();
             nvs_flash_erase();
+            TlsCert::eraseStore();
             delay(100);
         }
 
