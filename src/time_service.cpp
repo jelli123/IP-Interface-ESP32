@@ -191,6 +191,12 @@ void TimeService::probeRtc()
             sysLog.println("RTC: backup configuration did not stick - the clock "
                            "will not survive a power cut");
         }
+
+        if (!_rtc.timeValid())
+        {
+            sysLog.println("RTC: the clock had stopped - new, without a charged "
+                           "backup, or switched off in storage mode");
+        }
     }
 }
 
@@ -404,6 +410,43 @@ bool TimeService::applyUtc(uint32_t utc)
     return true;
 }
 
+bool TimeService::requestStorageMode(bool on)
+{
+    if (!_rtc.present())
+    {
+        return false;
+    }
+    _pendingStorage = on ? 1 : 0;
+    return true;
+}
+
+/*
+ * The charger goes off together with the switchover. It is a path between VDD
+ * and the backup pin, and only the backup state the chip never enters here
+ * would switch it off by itself.
+ *
+ * Nothing is remembered in NVS: a device that comes back from the shelf has to
+ * keep its time again without anyone thinking of it. A bouncing plug does not
+ * undo the mode: from the factory the chip starts with the switchover disabled,
+ * and begin() runs only seconds later.
+ */
+void TimeService::applyStorageMode(bool on)
+{
+    const Rv3028Trickle charge = rv3028TrickleFromOhms(hwConfig.active().rtcChargeOhms);
+
+    if (!_rtc.setBackup(on ? RV3028_BACKUP_DISABLED : RV3028_BACKUP_LEVEL,
+                        on ? RV3028_TRICKLE_OFF : charge))
+    {
+        sysLog.printf("RTC: storage mode could not be switched %s\n", on ? "on" : "off");
+        return;
+    }
+
+    _storageMode = on;
+    sysLog.println(on ? "RTC: storage mode on - the backup is left alone once the "
+                        "power is off, the next start ends it"
+                      : "RTC: storage mode off, backup switchover on");
+}
+
 const char* TimeService::sourceName() const
 {
     switch (_source)
@@ -552,6 +595,13 @@ void TimeService::loop()
         uint32_t utc = _pendingSetUtc;
         _pendingSetUtc = 0;
         applyUtc(utc);
+    }
+
+    if (_pendingStorage >= 0)
+    {
+        bool on = _pendingStorage == 1;
+        _pendingStorage = -1;
+        applyStorageMode(on);
     }
 
     trackNtp();

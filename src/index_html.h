@@ -340,6 +340,8 @@ small{color:var(--dim)} small.warn{color:var(--warn)}
       <button class="sec" onclick="openTime()">Einstellungen</button>
       <button class="sec" onclick="syncBrowser()">Zeit vom Browser</button>
       <button class="sec" onclick="sendTime()">Jetzt senden</button>
+      <button class="sec" id="tsStore" onclick="toggleStorage()" style="display:none"
+              title="Schont den Puffer der RTC, solange das Ger&auml;t ohne Strom lagert">Lagermodus</button>
     </div>
   </section>
 
@@ -1536,6 +1538,21 @@ const EN = {
 'Umgeschaltet. Das Gerät startet neu.':'Switched. The device restarts.',
 'Umschalten nicht möglich.':'Cannot switch.',
 'Zeit vom Browser':'Time from browser', 'Jetzt senden':'Send now',
+'Lagermodus':'Storage mode', 'Lagermodus beenden':'End storage mode',
+'Schont den Puffer der RTC, solange das Gerät ohne Strom lagert':
+  'Spares the backup supply of the RTC while the device is stored without power',
+'Lagermodus aktiv, Gerät jetzt ausschalten':
+  'Storage mode active, switch the device off now',
+['Lagermodus einschalten?\n\nOhne Strom entlädt die RTC dann ihren Puffer '
++ 'nicht mehr. Die Uhr bleibt dabei stehen.\n\nDer Puffer wird ab sofort '
++ 'nicht mehr geladen, er sollte also schon voll sein. Danach das Gerät '
++ 'ausschalten. Der nächste Start beendet den Lagermodus.']:
+  'Switch storage mode on?\n\nWithout power the RTC then no longer drains its '
++ 'backup supply. The clock stops meanwhile.\n\nThe backup is not charged any '
++ 'more from now on, so it should be full already. Switch the device off '
++ 'afterwards. The next start ends storage mode.',
+'Die RTC hat die Einstellung nicht übernommen. Näheres steht im Protokoll.':
+  'The RTC did not accept the setting. See the log for details.',
 'Bearbeiten':'Edit', 'JSON laden':'Load JSON', 'JSON speichern':'Save JSON',
 'Online prüfen':'Check online', 'Installieren':'Install',
 'Datei hochladen':'Upload file', 'Verbinden':'Connect',
@@ -3925,8 +3942,14 @@ async function refreshTime(){
       ? (ts.ntp_active ? ts.ntp_active + (ts.ntp_dhcp_active ? ' <small>(DHCP)</small>' : '')
                        : '<span class="dim">' + t('keiner') + '</span>')
       : '<span class="dim">' + t('aus') + '</span>';
-  $('tsRtc').innerHTML    = ts.rtc_present ? dot(true)
-                          : '<span class="dim">' + t('nicht bestückt') + '</span>';
+  $('tsRtc').innerHTML    = !ts.rtc_present
+      ? '<span class="dim">' + t('nicht bestückt') + '</span>'
+      : ts.storage_mode
+      ? '<span class="dot warn"></span>' + t('Lagermodus aktiv, Gerät jetzt ausschalten')
+      : dot(true);
+  $('tsStore').style.display = ts.rtc_present ? '' : 'none';
+  $('tsStore').textContent   = t(ts.storage_mode ? 'Lagermodus beenden' : 'Lagermodus');
+  storageOn = ts.storage_mode;
   $('tsNext').textContent = ts.enabled ? (ts.next_send_s + ' s') : t('deaktiviert');
   syncGroups();
   return ts;
@@ -4010,6 +4033,31 @@ async function sendTime(){
   const r = await fetch('/api/time/send', {method:'POST'});
   if(!r.ok) alert(t('Senden nicht möglich - Uhr nicht gesetzt?'));
   setTimeout(refreshTime, 600);
+}
+
+/*
+ * Die RTC gehoert der Hauptschleife, der Aufruf reiht nur ein. Was gilt, sagt
+ * erst der naechste Stand - und auf den verlaesst sich jemand, der danach den
+ * Stecker zieht.
+ */
+let storageOn = false;
+async function toggleStorage(){
+  const on = !storageOn;
+  if(on && !confirm(t('Lagermodus einschalten?\n\nOhne Strom entlädt die RTC '
+            + 'dann ihren Puffer nicht mehr. Die Uhr bleibt dabei stehen.\n\n'
+            + 'Der Puffer wird ab sofort nicht mehr geladen, er sollte also '
+            + 'schon voll sein. Danach das Gerät ausschalten. Der nächste '
+            + 'Start beendet den Lagermodus.'))) return;
+  try {
+    const r = await fetch('/api/time/storage',
+                          {method:'POST', body:new URLSearchParams({enabled: on ? '1' : '0'})});
+    if(r.ok) for(let i = 0; i < 5; i++){
+      await new Promise(done => setTimeout(done, 600));
+      const ts = await refreshTime();
+      if(ts && ts.storage_mode === on) return;
+    }
+  } catch(e){}
+  alert(t('Die RTC hat die Einstellung nicht übernommen. Näheres steht im Protokoll.'));
 }
 
 // --- Hardware-Profil ---

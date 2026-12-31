@@ -1136,6 +1136,7 @@ static String timeJson()
     json += "\"source\":\"" + String(timeService.sourceName()) + "\",";
     json += "\"since_sync_s\":" + String(timeService.secondsSinceSync()) + ",";
     json += "\"rtc_present\":" + String(timeService.rtcPresent() ? "true" : "false") + ",";
+    json += "\"storage_mode\":" + String(timeService.storageMode() ? "true" : "false") + ",";
     json += "\"clock_valid\":" + String(TimeService::clockValid() ? "true" : "false") + ",";
     json += "\"local_time\":\"" + timeService.localTimeString() + "\",";
     json += "\"next_send_s\":" + String(timeService.secondsToNextSend());
@@ -1221,6 +1222,26 @@ static void registerTimeRoutes()
         if (!timeService.requestSetUtc(epoch))
         {
             request->send(400, "application/json", "{\"error\":\"implausible timestamp\"}");
+            return;
+        }
+
+        request->send(202, "application/json", "{\"status\":\"ok\"}");
+    });
+
+    // Storage mode of the RTC, see TimeService::requestStorageMode().
+    server.on("/api/time/storage", HTTP_POST, [](AsyncWebServerRequest* request) {
+        if (!mutationAllowed(request)) return;
+
+        if (!request->hasParam("enabled", true))
+        {
+            request->send(400, "application/json", "{\"error\":\"missing enabled\"}");
+            return;
+        }
+
+        const String value = request->getParam("enabled", true)->value();
+        if (!timeService.requestStorageMode(value == "1" || value == "true"))
+        {
+            request->send(409, "application/json", "{\"error\":\"no RTC\"}");
             return;
         }
 

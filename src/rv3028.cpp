@@ -99,9 +99,15 @@ bool Rv3028::begin(Rv3028Backup backup, Rv3028Trickle trickle)
     }
     _present = true;
 
+    setBackup(backup, trickle);
+    return true;
+}
+
+bool Rv3028::setBackup(Rv3028Backup backup, Rv3028Trickle trickle)
+{
+    _backupOk = false;
+
     /*
-     * Configure backup switchover and the trickle charger.
-     *
      * Register 0x37 lives in the configuration EEPROM but is mirrored into
      * RAM, and that mirror is what the chip actually acts on. The mirror is
      * powered from the backed-up rail, so writing it here survives a VDD
@@ -158,7 +164,7 @@ bool Rv3028::begin(Rv3028Backup backup, Rv3028Trickle trickle)
     uint8_t check;
     _backupOk = readReg(REG_EE_BACKUP, check) && check == wanted;
 
-    return true;
+    return _backupOk;
 }
 
 bool Rv3028::timeValid()

@@ -35,6 +35,7 @@ NCN5130-Transceiver; hier sitzt stattdessen ein Selfbus-Interface am UART.
 | TP-Link-Watchdog | erneuert den Reset-Handshake, wenn das SB-Interface stumm wird |
 | Auslastung | TP1-Buslast, Kern-0-Last und Hauptschleifen-Last, mit Spitzenwertmarker |
 | Betriebsstunden | zählen über Neustarts und Stromausfälle hinweg weiter |
+| Lagermodus | die RTC entlädt ihren Puffer nicht, solange das Gerät ohne Strom lagert |
 | Busmonitor | Telegramme beider Seiten im PSRAM, mit Filter und Trigger |
 | SD-Karte (optional) | über SPI, im Betrieb steckbar; bisher nur Erkennung und Anzeige |
 | HTTPS | Dashboard und API nur verschlüsselt, mit selbst erzeugtem oder eigenem Zertifikat |
@@ -1595,6 +1596,7 @@ Nur über HTTPS, siehe *HTTPS*. Im Einrichtungs-Accesspoint über HTTP.
 | POST | `/api/time/config` | Konfiguration schreiben (Teilfelder erlaubt) |
 | POST | `/api/time/set` | `epoch` (UTC-Sekunden) → Uhr stellen |
 | POST | `/api/time/send` | Zeittelegramme sofort senden |
+| POST | `/api/time/storage` | `enabled=1\|0` → [Lagermodus](#lagermodus) der RTC; 409 ohne RTC |
 | POST | `/api/ota` | Multipart `firmware`, optional Header `X-SHA256` |
 | GET | `/api/update/check` | Manifest prüfen (asynchron) |
 | POST | `/api/update/install` | Online-Update installieren |
@@ -1814,6 +1816,34 @@ beim Start, was gilt:
 ```
 RTC: RV-3028-C7 found, backup switchover on, charging 3 kOhm
 ```
+
+#### Lagermodus
+
+Ohne Strom läuft die RTC aus ihrem Puffer weiter und zieht dabei typisch
+115 nA. Im Betrieb ist das gewollt, im Regal leert es nur den Puffer. Einem
+Lithium-Ionen-Kondensator schadet das sogar: Unter etwa 2,5 V nimmt er dauerhaft
+Schaden, der RV-3028 läuft aber auch darunter noch weiter.
+
+*Lagermodus* in der Karte *Zeitserver* schaltet dafür die Umschaltung auf den
+Puffer (`BSM = 00`) und das Laden ab. Fällt danach VDD weg, bleibt die Uhr
+stehen, und der Baustein zieht laut Datenblatt keinen Strom mehr aus dem
+Puffer. So geht es:
+
+1. Das Gerät am Strom lassen, bis der Puffer voll ist. Das kann dauern: 15 F
+   über 3 kΩ in der RTC und 10 kΩ auf der Platine ergeben eine Zeitkonstante
+   von gut zwei Tagen.
+2. *Lagermodus* wählen und warten, bis die Zeile *RTC* ihn bestätigt.
+3. Das Gerät ausschalten.
+
+**Jeder Start beendet den Lagermodus**, auch ein Neustart. Ein Gerät, das aus
+dem Lager kommt, puffert seine Uhr also wieder, ohne dass jemand daran denken
+muss. Wer es zwischendurch nur kurz einschaltet, muss den Lagermodus danach
+erneut wählen.
+
+Die Uhrzeit ist nach dem Lagern weg, bis NTP oder jemand von Hand sie setzt.
+Die Betriebsstunden im RAM der RTC wandern beim Einschalten des Lagermodus ins
+NVS und bleiben erhalten. Die Selbstentladung des Puffers hält der Lagermodus
+nicht auf, nach langer Lagerung gehört das Gerät also wieder an den Strom.
 
 ### Statusflags in DPT 19.001
 
@@ -3356,8 +3386,8 @@ Der `ESPAsyncWebServer` läuft im `async_tcp`-Task, der KNX-Stack im
 
 1. **Der KNX-Stack wird nie aus einem Web-Handler heraus verändert.**
    `/api/progmode` setzt nur ein Flag, `KnxLink::loop()` wendet es an. Ebenso
-   `/api/time/set` und `/api/time/send` – sie schreiben sonst die RTC über I2C
-   und senden Telegramme aus dem falschen Task.
+   `/api/time/set`, `/api/time/send` und `/api/time/storage` – sie schreiben
+   sonst die RTC über I2C und senden Telegramme aus dem falschen Task.
 2. **Kein blockierender Aufruf im Web-Handler.** WLAN-Scan und HTTPS-Download
    laufen asynchron bzw. in eigenen Tasks; ein blockierender Aufruf friert
    sämtliche HTTP- und TCP-Callbacks ein.

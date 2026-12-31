@@ -78,6 +78,23 @@ public:
      */
     bool requestSetUtc(uint32_t utc);
 
+    /**
+     * Request the storage mode to be switched on or off.
+     *
+     * In storage mode the RTC leaves its backup supply alone once the device
+     * is without power, so a supercap or a cell does not drain on the shelf.
+     * The price is the time of day. Every start ends it: begin() selects the
+     * normal switchover again.
+     *
+     * Queued like requestSetUtc(), the RTC belongs to the main task.
+     *
+     * @return false if there is no RTC
+     */
+    bool requestStorageMode(bool on);
+
+    /** @return true if the RTC has confirmed the storage mode */
+    bool storageMode() const { return _storageMode; }
+
     /** Ask for the configured telegrams to be sent on the next loop(). */
     void requestSend() { _sendPending = true; }
 
@@ -124,6 +141,7 @@ private:
     void refreshSystemFromRtc();
     bool sendNow();
     bool applyUtc(uint32_t utc);
+    void applyStorageMode(bool on);
 
     static uint8_t encodeDateTime(const struct tm& t, bool synced, uint8_t* out);
     static uint8_t encodeTime(const struct tm& t, uint8_t* out);
@@ -144,6 +162,9 @@ private:
 
     volatile bool     _sendPending    = false;
     volatile uint32_t _pendingSetUtc  = 0; //!< 0 = nothing queued
+
+    volatile bool     _storageMode    = false;
+    volatile int8_t   _pendingStorage = -1; //!< 0 = off, 1 = on, -1 = nothing queued
 };
 
 extern TimeService timeService;

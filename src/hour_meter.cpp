@@ -121,6 +121,9 @@ void HourMeter::flush()
 
 void HourMeter::loop()
 {
+    // In storage mode the RAM does not outlive the power cut that follows.
+    if (_pending != 0 && timeService.storageMode()) flush();
+
     if ((uint32_t)(millis() - _lastCheck) < CHECK_MS) return;
     _lastCheck = millis();
 

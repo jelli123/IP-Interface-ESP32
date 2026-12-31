@@ -24,7 +24,7 @@
  */
 enum Rv3028Backup : uint8_t
 {
-    RV3028_BACKUP_DISABLED = 0, //!< no switchover, RTC dies with VDD
+    RV3028_BACKUP_DISABLED = 0, //!< no switchover, RTC dies with VDD, backup untouched
     RV3028_BACKUP_DIRECT   = 1, //!< direct switching, for a battery
     RV3028_BACKUP_STANDBY  = 2, //!< standby, backup unused as well
     RV3028_BACKUP_LEVEL    = 3  //!< level switching, for a supercap
@@ -81,6 +81,17 @@ public:
      */
     bool begin(Rv3028Backup backup = RV3028_BACKUP_LEVEL,
                Rv3028Trickle trickle = RV3028_TRICKLE_OFF);
+
+    /**
+     * Change backup switchover and trickle charger while the clock runs.
+     *
+     * With RV3028_BACKUP_DISABLED the chip takes no current from the backup
+     * pin once VDD is gone, and the clock stops. That holds until VDD is back
+     * and a switchover mode is selected again.
+     *
+     * @return true if the setting read back exactly as written
+     */
+    bool setBackup(Rv3028Backup backup, Rv3028Trickle trickle);
 
     /** @return true if begin() found the chip */
     bool present() const { return _present; }
