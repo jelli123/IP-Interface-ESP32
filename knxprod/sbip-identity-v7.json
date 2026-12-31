@@ -1,0 +1,11 @@
+{
+  "name": "Selfbus KNX/IP",
+  "manufacturer": 250,
+  "app_number": 1,
+  "app_version": 7,
+  "device_version": 1,
+  "mask": 2330,
+  "tunnels": 10,
+  "hardware_type": "",
+  "order_info": "SBIP-1"
+}
