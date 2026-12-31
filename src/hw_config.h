@@ -89,6 +89,7 @@ enum HwLedCondition : uint8_t
     HW_COND_ETS_TP,        //!< ETS may manage the device over TP
     HW_COND_ETS_NET,       //!< ETS may manage the device over tunnel or routing
     HW_COND_ETS_LOCKED,    //!< ETS cannot manage the device at all
+    HW_COND_FLASHING,      //!< firmware is being written, ours or the LPC's
     HW_COND_COUNT
 };
 
@@ -249,6 +250,14 @@ struct HwProfile
     int8_t  ethIrqPin    = -1;
     int8_t  ethRstPin    = -1;
     uint8_t ethSpiMhz    = 20;
+
+    // SD card, on an SPI bus of its own - see sd_card.h
+    bool    sdEnabled    = false;
+    int8_t  sdSckPin     = -1;
+    int8_t  sdMisoPin    = -1;
+    int8_t  sdMosiPin    = -1;
+    int8_t  sdCsPin      = -1;
+    uint8_t sdSpiMhz     = 20;
 
     /**
      * Manifest for the online firmware update, empty disables it.

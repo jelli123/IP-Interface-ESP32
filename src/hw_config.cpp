@@ -167,11 +167,13 @@ HwProfile HwConfig::defaults()
         };
 
         const Row rows[] = {
-            { first, HW_COND_PROG_MODE, HW_COL_RED,    HW_PAT_BLINK_SLOW },
-            { last,  HW_COND_AP_MODE,   HW_COL_BLUE,   HW_PAT_DOUBLE     },
-            { last,  HW_COND_TP_DOWN,   HW_COL_YELLOW, HW_PAT_BLINK_FAST },
-            { last,  HW_COND_ONLINE,    HW_COL_GREEN,  HW_PAT_STEADY     },
-            { last,  HW_COND_HEARTBEAT, HW_COL_WHITE,  HW_PAT_FLASH      },
+            // Above "no TP connection", which holds while the LPC is written.
+            { last,  HW_COND_FLASHING,  HW_COL_MAGENTA, HW_PAT_BLINK_FAST },
+            { first, HW_COND_PROG_MODE, HW_COL_RED,     HW_PAT_BLINK_SLOW },
+            { last,  HW_COND_AP_MODE,   HW_COL_BLUE,    HW_PAT_DOUBLE     },
+            { last,  HW_COND_TP_DOWN,   HW_COL_YELLOW,  HW_PAT_BLINK_FAST },
+            { last,  HW_COND_ONLINE,    HW_COL_GREEN,   HW_PAT_STEADY     },
+            { last,  HW_COND_HEARTBEAT, HW_COL_WHITE,   HW_PAT_FLASH      },
         };
 
         for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
@@ -224,6 +226,13 @@ HwProfile HwConfig::defaults()
     p.ethSpiMhz    = SBIP_ETH_SPI_MHZ;
     p.ethEnabled   = (p.ethCsPin >= 0) && (p.ethSckPin >= 0) &&
                      (p.ethMisoPin >= 0) && (p.ethMosiPin >= 0);
+
+    p.sdEnabled    = (SBIP_SD_ENABLED != 0) && (SBIP_SD_CS_PIN >= 0);
+    p.sdSckPin     = SBIP_SD_SCK_PIN;
+    p.sdMisoPin    = SBIP_SD_MISO_PIN;
+    p.sdMosiPin    = SBIP_SD_MOSI_PIN;
+    p.sdCsPin      = SBIP_SD_CS_PIN;
+    p.sdSpiMhz     = SBIP_SD_SPI_MHZ;
 
     strlcpy(p.updateUrl, UPDATE_MANIFEST_URL, sizeof(p.updateUrl));
     strlcpy(p.lpcUrl, LPC_MANIFEST_URL, sizeof(p.lpcUrl));
@@ -536,7 +545,7 @@ bool HwConfig::validate(const HwProfile& p, String& error)
 
     /* --- fixed peripherals, plus every pin claimed above ---------------- */
 
-    Entry  entries[14 + HW_MAX_BUTTONS + HW_MAX_LEDS];
+    Entry  entries[17 + HW_MAX_BUTTONS + HW_MAX_LEDS];
     size_t count = 0;
 
     entries[count++] = { "knx_rx",   p.knxRxPin,   false, true  };
@@ -552,6 +561,10 @@ bool HwConfig::validate(const HwProfile& p, String& error)
     entries[count++] = { "eth_cs",   p.ethEnabled ? p.ethCsPin   : (int8_t)-1, true, p.ethEnabled };
     entries[count++] = { "eth_irq",  p.ethEnabled ? p.ethIrqPin  : (int8_t)-1, false, false };
     entries[count++] = { "eth_rst",  p.ethEnabled ? p.ethRstPin  : (int8_t)-1, true,  false };
+    entries[count++] = { "sd_sck",   p.sdEnabled ? p.sdSckPin  : (int8_t)-1, true,  p.sdEnabled };
+    entries[count++] = { "sd_miso",  p.sdEnabled ? p.sdMisoPin : (int8_t)-1, false, p.sdEnabled };
+    entries[count++] = { "sd_mosi",  p.sdEnabled ? p.sdMosiPin : (int8_t)-1, true,  p.sdEnabled };
+    entries[count++] = { "sd_cs",    p.sdEnabled ? p.sdCsPin   : (int8_t)-1, true,  p.sdEnabled };
 
     // One entry per distinct pin: the rows themselves were already checked
     // against each other, so only cross-group collisions are left to find.
@@ -630,6 +643,14 @@ bool HwConfig::validate(const HwProfile& p, String& error)
     if (p.ethEnabled && (p.ethSpiMhz < 1 || p.ethSpiMhz > 80))
     {
         error = "eth_spi_mhz out of range (1..80)";
+        return false;
+    }
+
+    // 25 MHz is where a card without high speed mode ends, and the library
+    // never switches that on.
+    if (p.sdEnabled && (p.sdSpiMhz < 1 || p.sdSpiMhz > 25))
+    {
+        error = "sd_spi_mhz out of range (1..25)";
         return false;
     }
 
@@ -737,6 +758,12 @@ void HwConfig::load()
         _stored.ethIrqPin    = prefs.getChar("eirq", d.ethIrqPin);
         _stored.ethRstPin    = prefs.getChar("erst", d.ethRstPin);
         _stored.ethSpiMhz    = (uint8_t)prefs.getUChar("emhz", d.ethSpiMhz);
+        _stored.sdEnabled    = prefs.getBool("sden", d.sdEnabled);
+        _stored.sdSckPin     = prefs.getChar("ssck", d.sdSckPin);
+        _stored.sdMisoPin    = prefs.getChar("smiso", d.sdMisoPin);
+        _stored.sdMosiPin    = prefs.getChar("smosi", d.sdMosiPin);
+        _stored.sdCsPin      = prefs.getChar("scs",  d.sdCsPin);
+        _stored.sdSpiMhz     = prefs.getUChar("smhz", d.sdSpiMhz);
         strlcpy(_stored.updateUrl,
                 prefs.isKey("updurl") ? prefs.getString("updurl", d.updateUrl).c_str()
                                       : d.updateUrl,
@@ -864,6 +891,12 @@ void HwConfig::store(const HwProfile& p)
     store.putChar("eirq", p.ethIrqPin);
     store.putChar("erst", p.ethRstPin);
     store.putUChar("emhz", p.ethSpiMhz);
+    store.putBool("sden", p.sdEnabled);
+    store.putChar("ssck", p.sdSckPin);
+    store.putChar("smiso", p.sdMisoPin);
+    store.putChar("smosi", p.sdMosiPin);
+    store.putChar("scs",  p.sdCsPin);
+    store.putUChar("smhz", p.sdSpiMhz);
     store.putString("updurl", p.updateUrl);
     store.putString("lpcurl", p.lpcUrl);
     store.putUShort("logkib", p.logKib);
@@ -1048,7 +1081,10 @@ bool HwConfig::sameWiring(const HwProfile& a, const HwProfile& b)
         a.ethEnabled != b.ethEnabled || a.ethSckPin != b.ethSckPin ||
         a.ethMisoPin != b.ethMisoPin || a.ethMosiPin != b.ethMosiPin ||
         a.ethCsPin != b.ethCsPin || a.ethIrqPin != b.ethIrqPin ||
-        a.ethRstPin != b.ethRstPin || a.ethSpiMhz != b.ethSpiMhz)
+        a.ethRstPin != b.ethRstPin || a.ethSpiMhz != b.ethSpiMhz ||
+        a.sdEnabled != b.sdEnabled || a.sdSckPin != b.sdSckPin ||
+        a.sdMisoPin != b.sdMisoPin || a.sdMosiPin != b.sdMosiPin ||
+        a.sdCsPin != b.sdCsPin || a.sdSpiMhz != b.sdSpiMhz)
     {
         return false;
     }
@@ -1209,6 +1245,13 @@ bool HwConfig::applyJson(const String& json, String& error)
     p.ethRstPin    = (int8_t)jsonGetInt(json, "eth_rst",  p.ethRstPin);
     p.ethSpiMhz    = (uint8_t)jsonGetInt(json, "eth_spi_mhz", p.ethSpiMhz);
 
+    p.sdEnabled    = jsonGetBool(json, "sd_enabled",      p.sdEnabled);
+    p.sdSckPin     = (int8_t)jsonGetInt(json, "sd_sck",   p.sdSckPin);
+    p.sdMisoPin    = (int8_t)jsonGetInt(json, "sd_miso",  p.sdMisoPin);
+    p.sdMosiPin    = (int8_t)jsonGetInt(json, "sd_mosi",  p.sdMosiPin);
+    p.sdCsPin      = (int8_t)jsonGetInt(json, "sd_cs",    p.sdCsPin);
+    p.sdSpiMhz     = (uint8_t)jsonGetInt(json, "sd_spi_mhz", p.sdSpiMhz);
+
     if (json.indexOf("\"update_url\"") >= 0)
     {
         strlcpy(p.updateUrl, jsonGetString(json, "update_url").c_str(),
@@ -1364,6 +1407,12 @@ String HwConfig::profileToJson(const HwProfile& p)
     j += "\"eth_irq\":" + String(p.ethIrqPin) + ",";
     j += "\"eth_rst\":" + String(p.ethRstPin) + ",";
     j += "\"eth_spi_mhz\":" + String(p.ethSpiMhz) + ",";
+    j += "\"sd_enabled\":" + String(p.sdEnabled ? "true" : "false") + ",";
+    j += "\"sd_sck\":" + String(p.sdSckPin) + ",";
+    j += "\"sd_miso\":" + String(p.sdMisoPin) + ",";
+    j += "\"sd_mosi\":" + String(p.sdMosiPin) + ",";
+    j += "\"sd_cs\":" + String(p.sdCsPin) + ",";
+    j += "\"sd_spi_mhz\":" + String(p.sdSpiMhz) + ",";
     j += "\"update_url\":\"" + jsonEscape(String(p.updateUrl)) + "\",";
     j += "\"lpc_url\":\"" + jsonEscape(String(p.lpcUrl)) + "\",";
     j += "\"log_kib\":" + String(p.logKib) + ",";

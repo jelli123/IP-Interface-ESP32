@@ -378,6 +378,7 @@ small{color:var(--dim)} small.warn{color:var(--warn)}
     <div class="row"><span>Freier Speicher</span><span id="heap">-</span></div>
     <div class="row"><span>Flash</span><span id="flash">-</span></div>
     <div class="row"><span>PSRAM</span><span id="psram">-</span></div>
+    <div class="row"><span>SD-Karte</span><span id="sdSt">-</span></div>
     <div class="row"><span>Protokollpuffer</span><span id="logbuf">-</span></div>
     <div class="row"><span>Zugangsschutz</span><span id="authSt">-</span></div>
     <div class="actions">
@@ -426,6 +427,7 @@ small{color:var(--dim)} small.warn{color:var(--warn)}
     <div class="row"><span>LEDs</span><span id="hwLeds">-</span></div>
     <div class="row"><span>I2C (RTC)</span><span id="hwI2c">-</span></div>
     <div class="row"><span>SPI (W5500)</span><span id="hwEth">-</span></div>
+    <div class="row"><span>SPI (SD-Karte)</span><span id="hwSd">-</span></div>
     <div class="row"><span>PSRAM-Aufteilung</span><span id="hwMem">-</span></div>
     <div class="row"><span>Online-Update</span><span id="hwUpd">-</span></div>
     <div class="row"><span>SB-Interface-Download</span><span id="hwLpcDl">-</span></div>
@@ -1017,6 +1019,23 @@ small{color:var(--dim)} small.warn{color:var(--warn)}
     </div>
     <p><small>&minus;1 hei&szlig;t ungenutzt. IRQ und RST braucht der W5500
     nicht; SCK, MISO, MOSI und CS schon.</small></p>
+  </div>
+
+  <div class="grp">
+    <label class="hd">SD-Karte</label>
+    <label class="chk"><input type="checkbox" id="hwSdEn"> SD-Karte aktivieren</label>
+    <div class="fields">
+      <div><label>SCK</label><input id="hwSdSck" type="number" min="-1"></div>
+      <div><label>MISO</label><input id="hwSdMiso" type="number" min="-1"></div>
+      <div><label>MOSI</label><input id="hwSdMosi" type="number" min="-1"></div>
+    </div>
+    <div class="fields">
+      <div><label>CS</label><input id="hwSdCs" type="number" min="-1"></div>
+      <div><label>Takt (MHz)</label><input id="hwSdMhz" type="number" min="1" max="25"></div>
+    </div>
+    <p><small>Eigener SPI-Bus, getrennt vom W5500. Die Karte muss mit FAT32
+    formatiert sein, exFAT liest das Ger&auml;t nicht. Sie darf im Betrieb
+    gesteckt und gezogen werden.</small></p>
   </div>
 
   <div class="grp" id="hwMemGrp">
@@ -1669,6 +1688,18 @@ const EN = {
 + 'sits on the backup pin of the RTC. A cell that cannot be recharged may '
 + 'leak or burst.',
 'Ethernet W5500 aktivieren':'Enable the W5500 Ethernet',
+'SD-Karte':'SD card', 'SPI (SD-Karte)':'SPI (SD card)',
+'SD-Karte aktivieren':'Enable the SD card', 'Takt (MHz)':'Clock (MHz)',
+['Eigener SPI-Bus, getrennt vom W5500. Die Karte muss mit FAT32 formatiert '
++ 'sein, exFAT liest das Gerät nicht. Sie darf im Betrieb gesteckt und '
++ 'gezogen werden.']:
+  'An SPI bus of its own, separate from the W5500. The card has to be '
++ 'formatted with FAT32, the device does not read exFAT. It can be inserted '
++ 'and removed while the device runs.',
+'keine Karte':'no card',
+'Karte ohne FAT32-Dateisystem':'card without a FAT32 file system',
+'Karte antwortet fehlerhaft':'the card answers with errors',
+'Fehler beim Start':'failed to start',
 'Formular zurücksetzen':'Reset the form',
 'Profil im Gerät löschen':'Delete the stored profile',
 'Formular mit den Werten der Firmware füllen, nichts speichern':
@@ -1945,6 +1976,7 @@ const EN = {
 'ETS-Zugriff über TP offen':'ETS access over TP open',
 'ETS-Zugriff über LAN/WLAN offen':'ETS access over LAN/WiFi open',
 'ETS-Zugriff ganz gesperrt':'ETS access locked entirely',
+'Flash-Vorgang läuft':'Firmware being written',
 ['Die ETS-Vorlagen schalten, über welchen Weg die ETS dieses Gerät '
 + 'programmieren darf, siehe Karte ETS-Zugriff. \u201eLAN/WLAN\u201c meint '
 + 'Tunnel und Routing zusammen; nach dem Sperren stellt der nächste Druck '
@@ -2382,6 +2414,16 @@ async function refresh(){
   $('psram').textContent = s.hardware.psram_total
       ? (kib(s.hardware.psram_free) + ' / ' + mib(s.hardware.psram_total) + ' ' + t('frei'))
       : t('nicht aktiviert');
+  const SDS = {disabled:'nicht konfiguriert', absent:'keine Karte',
+               no_fat:'Karte ohne FAT32-Dateisystem', error:'Karte antwortet fehlerhaft',
+               failed:'Fehler beim Start'};
+  const gib = m => m < 1024 ? m + ' MiB' : (m/1024).toFixed(1) + ' GiB';
+  $('sdSt').innerHTML = s.sd.state === 'mounted'
+      ? dot(true) + ' ' + s.sd.type + ', ' + gib(s.sd.free_mib) + ' / '
+        + gib(s.sd.total_mib) + ' ' + t('frei')
+      : (s.sd.state === 'disabled' || s.sd.state === 'absent'
+          ? '<span class="dim">' : '<span class="dot err"></span><span>')
+        + t(SDS[s.sd.state] || s.sd.state) + '</span>';
   $('logbuf').textContent = s.hardware.log_size
       ? (kib(s.hardware.log_used) + ' / ' + kib(s.hardware.log_size) + ' \u00b7 '
          + (s.hardware.log_psram ? 'PSRAM' : t('internes RAM')))
@@ -3975,12 +4017,15 @@ const HWF = ['knx_uart','knx_rx','knx_tx','lpc_ready','lpc_reset','lpc_isp',
              'i2c_sda','i2c_scl','rtc_charge_ohms',
              'eth_sck','eth_miso','eth_mosi',
              'eth_cs','eth_irq','eth_rst','eth_spi_mhz',
+             'sd_sck','sd_miso','sd_mosi','sd_cs','sd_spi_mhz',
              'log_kib','monitor_kib'];
 const HWID = {knx_uart:'hwUart', knx_rx:'hwRx', knx_tx:'hwTx', lpc_ready:'hwLpcRdy',
               lpc_reset:'hwLpcRst', lpc_isp:'hwLpcIsp',
               i2c_sda:'hwSda', i2c_scl:'hwScl', rtc_charge_ohms:'hwRtcChg',
               eth_sck:'hwSck', eth_miso:'hwMiso', eth_mosi:'hwMosi',
               eth_cs:'hwCs', eth_irq:'hwIrq', eth_rst:'hwRst',
+              sd_sck:'hwSdSck', sd_miso:'hwSdMiso', sd_mosi:'hwSdMosi',
+              sd_cs:'hwSdCs', sd_spi_mhz:'hwSdMhz',
               log_kib:'hwLogKib', monitor_kib:'hwMonKib'};
 let hwState = null;
 
@@ -3997,7 +4042,8 @@ const BFUNC = ['Programmiermodus','Werkeinstellungen','WLAN Grundeinstellung',
 const LCOND = ['Programmiermodus aktiv','AP-Modus offen','keine TP-Verbindung',
                'online','offline','Heartbeat','GA-Filter deaktiviert',
                'ETS-Zugriff auf Zeit offen','ETS-Zugriff über TP offen',
-               'ETS-Zugriff über LAN/WLAN offen','ETS-Zugriff ganz gesperrt'];
+               'ETS-Zugriff über LAN/WLAN offen','ETS-Zugriff ganz gesperrt',
+               'Flash-Vorgang läuft'];
 const LCOL  = ['rot','grün','blau','gelb','cyan','magenta','weiß','orange'];
 const LPAT  = ['Dauerlicht','langsam blinken','schnell blinken','Doppelblitz',
                'kurzer Blitz'];
@@ -4044,6 +4090,9 @@ async function refreshHw(){
   $('hwEth').textContent = a.eth_enabled
       ? ('SCK ' + a.eth_sck + ', MISO ' + a.eth_miso + ', MOSI ' + a.eth_mosi + ', CS ' + a.eth_cs)
       : t('aus');
+  $('hwSd').textContent = a.sd_enabled
+      ? ('SCK ' + a.sd_sck + ', MISO ' + a.sd_miso + ', MOSI ' + a.sd_mosi + ', CS ' + a.sd_cs)
+      : t('aus');
   $('hwMem').textContent = t('Protokoll') + ' ' + a.log_kib + ' KiB, '
                          + t('Busmonitor') + ' ' + a.monitor_kib + ' KiB';
   $('hwUpd').textContent = a.update_url || t('aus');
@@ -4056,6 +4105,7 @@ function hwFill(p){
   $('hwI2cEn').checked  = p.i2c_enabled;
   $('hwFram').checked   = p.fram_fitted;
   $('hwEthEn').checked  = p.eth_enabled;
+  $('hwSdEn').checked   = p.sd_enabled;
   $('hwUpdUrl').value   = p.update_url || '';
   $('hwLpcUrl').value   = p.lpc_url || '';
   memSync();
@@ -4371,6 +4421,7 @@ function hwCollect(){
   p.i2c_enabled    = $('hwI2cEn').checked;
   p.fram_fitted    = $('hwFram').checked;
   p.eth_enabled    = $('hwEthEn').checked;
+  p.sd_enabled     = $('hwSdEn').checked;
   p.update_url     = $('hwUpdUrl').value.trim();
   p.lpc_url        = $('hwLpcUrl').value.trim();
   for(const kind in RTBL){

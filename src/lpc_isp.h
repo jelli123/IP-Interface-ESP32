@@ -98,6 +98,9 @@ public:
 
     bool busy() const { return _job != NONE; }
 
+    /** @return true while the LPC is being programmed */
+    bool flashing() const { return _job == FLASH; }
+
     /** Identify the chip and report what is programmed. */
     bool startProbe(String& error);
 

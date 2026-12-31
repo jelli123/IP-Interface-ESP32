@@ -30,6 +30,7 @@
 #include "lpc_isp.h"
 #include "net_manager.h"
 #include "ota_service.h"
+#include "sd_card.h"
 #include "status_led.h"
 #include "time_service.h"
 #include "tls_cert.h"
@@ -480,6 +481,7 @@ static String statusJson()
     json += "},";
 
     json += "\"monitor\":\"" + monitorStateName() + "\",";
+    json += "\"sd\":" + sdCard.statusJson() + ",";
 
     json += "\"build\":{";
     json += "\"version\":\"" FIRMWARE_VERSION "\",";

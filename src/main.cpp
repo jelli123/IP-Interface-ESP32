@@ -27,6 +27,7 @@
 #include "lpc_isp.h"
 #include "net_manager.h"
 #include "ota_service.h"
+#include "sd_card.h"
 #include "status_led.h"
 #include "time_service.h"
 #include "web_server.h"
@@ -250,6 +251,7 @@ void setup()
     }
 
     timeService.begin();
+    sdCard.begin();
     webServerBegin();
 
     String host = netManager.deviceName();

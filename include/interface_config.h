@@ -285,6 +285,36 @@
 #endif
 
 /* ------------------------------------------------------------------------- *
+ * Optional SD card (SPI)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Default state of the SD card. 0 means "no slot fitted by default".
+ *
+ * On an SPI bus of its own, separate from the W5500. The pins can be preset
+ * and the card left off: they only count once it is switched on.
+ */
+#ifndef SBIP_SD_ENABLED
+#define SBIP_SD_ENABLED       0
+#endif
+#ifndef SBIP_SD_SCK_PIN
+#define SBIP_SD_SCK_PIN       (-1)
+#endif
+#ifndef SBIP_SD_MISO_PIN
+#define SBIP_SD_MISO_PIN      (-1)
+#endif
+#ifndef SBIP_SD_MOSI_PIN
+#define SBIP_SD_MOSI_PIN      (-1)
+#endif
+#ifndef SBIP_SD_CS_PIN
+#define SBIP_SD_CS_PIN        (-1)
+#endif
+/** SPI clock in MHz once the card is initialised, 25 at most. */
+#ifndef SBIP_SD_SPI_MHZ
+#define SBIP_SD_SPI_MHZ       20
+#endif
+
+/* ------------------------------------------------------------------------- *
  * Optional RV-3028-C7 real time clock (I2C)
  * ------------------------------------------------------------------------- */
 

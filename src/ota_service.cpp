@@ -157,6 +157,13 @@ void OtaService::markAppValid(const char* why)
     }
 }
 
+bool OtaService::writing()
+{
+    // The upload handler in web_server.cpp and installTask() both go through
+    // this one object, and both end it or abort it.
+    return Update.isRunning();
+}
+
 bool OtaService::startCheck()
 {
     if (manifestUrl().length() == 0)

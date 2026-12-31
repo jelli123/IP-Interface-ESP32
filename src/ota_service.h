@@ -35,6 +35,9 @@ public:
     /** Kick off the download and install on a background task. */
     bool startInstall();
 
+    /** @return true while an image is being written, uploaded or pulled */
+    static bool writing();
+
     /** Current state as a JSON object, for /api/update/status. */
     String statusJson() const;
 

@@ -36,6 +36,7 @@ NCN5130-Transceiver; hier sitzt stattdessen ein Selfbus-Interface am UART.
 | Auslastung | TP1-Buslast, Kern-0-Last und Hauptschleifen-Last, mit Spitzenwertmarker |
 | Betriebsstunden | zählen über Neustarts und Stromausfälle hinweg weiter |
 | Busmonitor | Telegramme beider Seiten im PSRAM, mit Filter und Trigger |
+| SD-Karte (optional) | über SPI, im Betrieb steckbar; bisher nur Erkennung und Anzeige |
 | HTTPS | Dashboard und API nur verschlüsselt, mit selbst erzeugtem oder eigenem Zertifikat |
 | mDNS | `https://sbip.local` |
 | CSRF-Schutz | Origin-Prüfung auf allen schreibenden Endpunkten |
@@ -146,7 +147,8 @@ sie deshalb als adressierbare LED an, siehe *Taster und LEDs*.
 > dunkel, im Dashboard auf 38 umstellen – ohne Neubau.
 
 I2C für die optionale RTC: 8/9. SPI für den optionalen W5500: 12/13/11, CS 10,
-siehe *Ethernet*.
+siehe *Ethernet*. SPI für die optionale SD-Karte: 48/15/47, CS 16, siehe
+*SD-Karte*.
 
 Anpassung über die `-DSBIP_*`-Flags in [platformio.ini](platformio.ini).
 
@@ -174,6 +176,7 @@ konfigurierbar. Das Dashboard bietet ein Formular, JSON-Upload und -Download.
 | `rtc_charge_ohms` | Ladewiderstand im RV-3028 für dessen Puffer, `0` = nicht laden |
 | `fram_fitted` | FRAM ohne Device-ID an I2C 0x50 für die Folgenummern des Security Proxys; ein Fujitsu MB85RC wird ohne erkannt. Nie ein EEPROM |
 | `eth_enabled`, `eth_sck`, `eth_miso`, `eth_mosi`, `eth_cs`, `eth_irq`, `eth_rst`, `eth_spi_mhz` | W5500 |
+| `sd_enabled`, `sd_sck`, `sd_miso`, `sd_mosi`, `sd_cs`, `sd_spi_mhz` | SD-Karte, siehe *SD-Karte* |
 | `log_kib`, `monitor_kib` | PSRAM für Protokoll und Busmonitor, siehe *PSRAM aufteilen* |
 
 `-1` bedeutet bei den Peripherie-Pins „nicht bestückt". Ein hochgeladenes JSON
@@ -214,7 +217,8 @@ Beispiel:
   "rtc_charge_ohms": 3000,
   "eth_enabled": true,
   "eth_sck": 12, "eth_miso": 13, "eth_mosi": 11, "eth_cs": 10,
-  "eth_irq": -1, "eth_rst": -1, "eth_spi_mhz": 20
+  "eth_irq": -1, "eth_rst": -1, "eth_spi_mhz": 20,
+  "sd_enabled": false
 }
 ```
 
@@ -314,7 +318,7 @@ vorkommen – genau darum geht es.
 | Feld | Werte |
 | --- | --- |
 | `target` | Name aus `leds` |
-| `condition` | `0` Programmiermodus aktiv, `1` AP-Modus offen, `2` keine TP-Verbindung, `3` online, `4` offline, `5` Heartbeat, `6` GA-Filter deaktiviert, `7` ETS-Zugriff auf Zeit offen, `8` ETS-Zugriff über TP offen, `9` ETS-Zugriff über LAN/WLAN offen, `10` ETS-Zugriff ganz gesperrt |
+| `condition` | `0` Programmiermodus aktiv, `1` AP-Modus offen, `2` keine TP-Verbindung, `3` online, `4` offline, `5` Heartbeat, `6` GA-Filter deaktiviert, `7` ETS-Zugriff auf Zeit offen, `8` ETS-Zugriff über TP offen, `9` ETS-Zugriff über LAN/WLAN offen, `10` ETS-Zugriff ganz gesperrt, `11` Flash-Vorgang läuft |
 | `colour` | `0` rot, `1` grün, `2` blau, `3` gelb, `4` cyan, `5` magenta, `6` weiß, `7` orange |
 | `pattern` | `0` Dauerlicht, `1` langsam blinken (1 Hz), `2` schnell blinken (5 Hz), `3` Doppelblitz, `4` kurzer Blitz alle 2 s |
 
@@ -328,11 +332,18 @@ Die Vorgabe legt genau das an:
 
 | # | Zustand | Farbe | Muster |
 | --- | --- | --- | --- |
-| 1 | Programmiermodus aktiv | rot | langsam blinken |
-| 2 | AP-Modus offen | blau | Doppelblitz |
-| 3 | keine TP-Verbindung | gelb | schnell blinken |
-| 4 | online | grün | Dauerlicht |
-| 5 | Herzschlag | weiß | kurzer Blitz |
+| 1 | Flash-Vorgang läuft | magenta | schnell blinken |
+| 2 | Programmiermodus aktiv | rot | langsam blinken |
+| 3 | AP-Modus offen | blau | Doppelblitz |
+| 4 | keine TP-Verbindung | gelb | schnell blinken |
+| 5 | online | grün | Dauerlicht |
+| 6 | Herzschlag | weiß | kurzer Blitz |
+
+**Flash-Vorgang läuft** gilt, solange eine Firmware geschrieben wird: die des
+Geräts, hochgeladen oder als Online-Update, und die des SB-Interface. Die
+Zeile gehört über „keine TP-Verbindung“, denn während der LPC beschrieben
+wird, fehlt auch die. Ein vor dieser Version gespeichertes Profil enthält sie
+nicht, dort im Dashboard ergänzen.
 
 Höchstens **zwölf** Zeilen. Derselbe Zustand zweimal auf derselben LED wird
 abgelehnt – die untere Zeile wäre unerreichbar.
@@ -3269,6 +3280,54 @@ gestartet.
 
 ---
 
+## SD-Karte (optional)
+
+Ein SD-Steckplatz an einem **eigenen SPI-Bus** (SPI3), getrennt vom W5500.
+Eingeschaltet wird er im Hardware-Profil. Bisher erkennt die Firmware die
+Karte, hängt sie unter `/sd` ein und zeigt Typ und freien Platz; geschrieben
+wird darauf nichts.
+
+| Karte (SPI-Modus) | GPIO | Netz auf den Platinen `KNX_Router_2MU` |
+| --- | --- | --- |
+| CLK | 48 | `TOP_SCLK1`, über 33 Ω auf dem MCU-Board |
+| DAT0 (MISO) | 15 | `TOP_MISO1` |
+| CMD (MOSI) | 47 | `TOP_MOSI1` |
+| DAT3 (CS) | 16 | `TOP_CE2` |
+
+Die Pins sind voreingestellt, der Steckplatz selbst ist ab Werk **aus**:
+GPIO 48 ist auf dem S3-DevKitC v1.0 die RGB-LED. Wer beides zugleich
+einträgt, bekommt das Profil mit „GPIO 48 used by both sd_sck and rgb“
+zurück. Auf dem Router hängen die LEDs an GPIO 42.
+
+* **FAT32**, FAT16 geht auch. **exFAT liest das Gerät nicht** – so sind Karten
+  ab 64 GB ab Werk formatiert, sie müssen vorher auf FAT32 umformatiert werden.
+* Die Karte darf **im Betrieb** gesteckt und gezogen werden. Der Steckplatz
+  braucht dafür keinen Kontakt zur Kartenerkennung, die Firmware fragt alle
+  5 s nach.
+* `sd_spi_mhz` ist der Takt nach dem Initialisieren, Vorgabe 20, höchstens 25.
+  Bei langen Leitungen herabsetzen.
+
+Was unter `sd` in `/api/status` steht:
+
+| `state` | Bedeutung |
+| --- | --- |
+| `disabled` | im Hardware-Profil abgeschaltet |
+| `absent` | keine Karte |
+| `mounted` | eingehängt, dazu `type`, `size_mib`, `total_mib`, `free_mib` |
+| `no_fat` | die Karte funktioniert, trägt aber kein FAT-Dateisystem |
+| `error` | es antwortet etwas, aber nicht fehlerfrei – Verdrahtung oder Takt |
+| `failed` | Bus oder Task ließen sich nicht starten |
+
+Bei `no_fat` und `error` versucht es die Firmware jede Minute erneut.
+
+> **Warum nicht `SD.begin()`?** Findet es kein FAT, gibt der Arduino-Core 3.2.1
+> die Struktur des Dateisystems frei und meldet sie erst danach bei FatFs ab,
+> das dabei in den freigegebenen Speicher schreibt. Eine exFAT-Karte würde so
+> bei jedem Versuch den Heap beschädigen. [src/sd_card.cpp](src/sd_card.cpp)
+> nimmt deshalb dieselben Bausteine in der richtigen Reihenfolge.
+
+---
+
 ## Architektur
 
 | Datei | Aufgabe |
@@ -3282,6 +3341,7 @@ gestartet.
 | [src/eth_interface.cpp](src/eth_interface.cpp) | W5500-Erkennung und Link-Überwachung |
 | [src/time_service.cpp](src/time_service.cpp) | Zeitquellen, DPT-Kodierung, Sendeplan |
 | [src/rv3028.cpp](src/rv3028.cpp) | Treiber für die optionale RTC |
+| [src/sd_card.cpp](src/sd_card.cpp) | Optionale SD-Karte: erkennen, einhängen, Zustand |
 | [src/web_server.cpp](src/web_server.cpp) | Dashboard und REST-API |
 | [src/ota_service.cpp](src/ota_service.cpp) | Firmware-Update, Rollback-Freigabe |
 | [src/fw_hash.cpp](src/fw_hash.cpp) | SHA-256 über den Firmware-Datenstrom |

@@ -11,7 +11,9 @@
 #include "ets_access.h"
 #include "hw_config.h"
 #include "knx_link.h"
+#include "lpc_isp.h"
 #include "net_manager.h"
+#include "ota_service.h"
 #include "status_led.h"
 
 #include "log_buffer.h"
@@ -65,6 +67,29 @@ static const uint8_t PALETTE[HW_COL_COUNT][3] = {
     { L, L, L }, // white
     { L, 90, 0 }, // orange - red with just enough green to read as amber
 };
+
+/*
+ * RMT memory for a chain.
+ *
+ * One block holds 48 symbols, two LEDs. The rest of a longer chain is filled
+ * in by an interrupt while the frame goes out, and that interrupt has to wait
+ * as long as the flash is being written. The LEDs from the third on would
+ * then show what the first two were sent - just while they indicate a
+ * firmware update. So a chain gets room for the whole frame, plus the symbol
+ * that ends it.
+ *
+ * Only a chain on its own: the blocks are those of the other channels.
+ */
+static bool beginRmt(int8_t pin, uint8_t length, bool alone)
+{
+    uint16_t blocks = (length * 24 + 1 + RMT_SYMBOLS_PER_CHANNEL_BLOCK - 1) /
+                      RMT_SYMBOLS_PER_CHANNEL_BLOCK;
+
+    if (blocks > SOC_RMT_TX_CANDIDATES_PER_GROUP) blocks = SOC_RMT_TX_CANDIDATES_PER_GROUP;
+    if (!alone) blocks = 1;
+
+    return rmtInit(pin, RMT_TX_MODE, (rmt_reserve_memsize_t)blocks, RMT_HZ);
+}
 
 int8_t StatusLed::chainFor(int8_t pin) const
 {
@@ -145,7 +170,7 @@ void StatusLed::begin()
         Chain& c = _chains[i];
 
         c.colours = (uint8_t*)calloc((size_t)c.length * 3, 1);
-        if (c.colours == nullptr || !rmtInit(c.pin, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, RMT_HZ))
+        if (c.colours == nullptr || !beginRmt(c.pin, c.length, _chainCount == 1))
         {
             sysLog.printf("RGB chain on GPIO %d: setup failed\n", c.pin);
             free(c.colours);
@@ -250,6 +275,7 @@ bool StatusLed::conditionHolds(uint8_t condition) const
     case HW_COND_ETS_TP:       return etsAccess.effective() & EtsAccess::ALLOW_TP;
     case HW_COND_ETS_NET:      return etsAccess.effective() & EtsAccess::ALLOW_NET;
     case HW_COND_ETS_LOCKED:   return etsAccess.effective() == 0;
+    case HW_COND_FLASHING:     return OtaService::writing() || lpcIsp.flashing();
     default:                return false;
     }
 }
