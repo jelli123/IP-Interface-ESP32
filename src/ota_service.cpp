@@ -601,10 +601,10 @@ void OtaService::recordOwnSlot()
     const esp_partition_t* running = esp_ota_get_running_partition();
     if (running == nullptr) return;
 
-    // Our own translation unit, so these really are this firmware's numbers -
-    // unlike esp_app_desc_t, which the prebuilt IDF fills with its own.
-    String record = String(FIRMWARE_VERSION) + " #" + String(BUILD_NUMBER) +
-                    " " + BUILD_GIT + ", " + __DATE__ " " __TIME__;
+    // This firmware's own numbers, unlike esp_app_desc_t, which the prebuilt
+    // IDF fills with its own. One literal, because scripts/release.py looks
+    // for it in the image.
+    String record = FIRMWARE_VERSION " #" BUILD_NUMBER " " BUILD_GIT ", " BUILD_TIME;
 
     loadSlotRecords();
 

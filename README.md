@@ -1073,8 +1073,8 @@ Getestete Kombination:
    eine eigene Python-Umgebung unter `~/.platformio/penv` mit; eine separate
    Python-Installation ist nicht nötig.
 2. **Repository klonen.** Ohne Git-Historie funktioniert der Build zwar, aber
-   [scripts/version_bump.py](scripts/version_bump.py) trägt dann keinen
-   Commit-Hash in `src/build_info.h` ein.
+   [scripts/version_bump.py](scripts/version_bump.py) trägt dann weder
+   Buildnummer noch Commit-Hash in `src/build_info.h` ein.
 3. **Proxy** – nur in Netzen ohne direkten Internetzugang. PlatformIO liest im
    Terminal ausschließlich die Umgebungsvariablen, die VS-Code-Einstellung
    `http.proxy` wirkt dort *nicht*:
@@ -1155,7 +1155,10 @@ dafür zu genau einer Version, `AsyncTCP @ 3.6.1`. Stimmt der Quelltext nicht,
 bricht der Build ab, statt eine Firmware ohne Verschlüsselung zu liefern.
 
 Der Pre-Script [scripts/version_bump.py](scripts/version_bump.py) erzeugt
-`src/build_info.h` mit Buildnummer und Git-Hash.
+`src/build_info.h` mit Buildnummer, Git-Hash und Bauzeit. Die Nummer ist die
+Zahl der Commits bis zu diesem Stand plus 1000: Derselbe Commit hat immer
+dieselbe. Ein `+` hinter dem Hash heißt, dass nicht eingecheckte Änderungen
+darin stecken. Ohne Git oder in einem flachen Klon (`--depth`) ist sie 0.
 
 ### Image bauen und ablegen
 
@@ -1193,8 +1196,9 @@ sucht immer nur seinen eigenen Eintrag. `esp32s3_trace` bekommt deshalb eine
 Datei, aber **keinen** Manifest-Eintrag: Den hat schon `esp32s3`.
 
 Die Buildnummer steht als `build` im Manifest. Das Gerät liest sie nicht, aber
-sie beantwortet später die Frage, welcher Stand das eigentlich war. Sie steigt
-pro Umgebung, ein Lauf über beide verbraucht also zwei Nummern.
+sie beantwortet später die Frage, welcher Stand das eigentlich war. Das Skript
+liest sie aus dem Image selbst und warnt, wenn es aus nicht eingecheckten
+Quellen gebaut wurde.
 
 > Binärdateien im Repository lassen es wachsen. Wer das vermeiden will, hängt
 > dieselben Dateien an ein **GitHub-Release** und trägt dessen Download-URL als

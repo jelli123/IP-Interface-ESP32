@@ -483,7 +483,7 @@ static String statusJson()
 
     json += "\"build\":{";
     json += "\"version\":\"" FIRMWARE_VERSION "\",";
-    json += "\"number\":" + String(BUILD_NUMBER) + ",";
+    json += "\"number\":" BUILD_NUMBER ",";
     json += "\"git\":\"" BUILD_GIT "\",";
     json += "\"partition\":\"" + String(OtaService::runningPartition()) + "\",";
     json += "\"ota_state\":\"" + String(OtaService::runningPartitionState()) + "\",";

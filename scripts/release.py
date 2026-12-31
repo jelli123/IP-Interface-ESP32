@@ -71,12 +71,21 @@ def firmware_version():
     return match.group(1)
 
 
-def build_number():
-    try:
-        with open(os.path.join(ROOT, "build_number.txt"), "r", encoding="utf-8") as h:
-            return int(h.read().strip())
-    except (OSError, ValueError):
-        return 0
+def build_id(path, version):
+    """Number and hash out of the image itself, see recordOwnSlot().
+
+    src/build_info.h may be newer than the image: every call of PlatformIO
+    writes it, whether it compiles or not.
+    """
+    with open(path, "rb") as handle:
+        match = re.search(
+            re.escape(version).encode() + rb" #(\d+) ([0-9a-f]+\+?|nogit), ",
+            handle.read(),
+        )
+
+    if not match:
+        sys.exit("%s does not hold version %s - build it first" % (path, version))
+    return int(match.group(1)), match.group(2).decode()
 
 
 def sha256(path):
@@ -134,13 +143,17 @@ def main():
             print("  %-14s no firmware.bin, skipped" % env)
             continue
 
+        number, commit = build_id(source, version)
+        if commit.endswith("+") or commit == "nogit":
+            print("  ! %s was built from sources that are not committed" % env)
+
         name = "firmware_%s_%s.bin" % (env, version)
         target = os.path.join(RELEASE_DIR, name)
 
         # An image that is already committed has been published, and the
         # digest in the manifest is what a device checks against. Every build
-        # differs anyway - BUILD_NUMBER sits in it - so this is about the
-        # version number, not about the bytes.
+        # differs anyway - its time sits in it - so this is about the version
+        # number, not about the bytes.
         if os.path.isfile(target) and tracked(target):
             print("  ! %s is already committed - bump FIRMWARE_VERSION" % name)
 
@@ -160,7 +173,7 @@ def main():
             continue
 
         taken[key] = env
-        ota[key] = {"path": name, "sha256": digest, "build": build_number()}
+        ota[key] = {"path": name, "sha256": digest, "build": number}
 
     manifest = {"version": version, "ota": ota}
     path = os.path.join(RELEASE_DIR, "manifest.json")
