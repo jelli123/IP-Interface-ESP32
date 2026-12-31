@@ -362,6 +362,10 @@ small{color:var(--dim)} small.warn{color:var(--warn)}
     <label class="chk" id="fbRow" title="WLAN &uuml;bernimmt bei getrenntem Ethernet">
       <input type="checkbox" id="wifiFb" onchange="setFallback()">
       WLAN-Ersatzverbindung</label>
+    <div class="row"><span>Öffentliche Adressen</span><span id="guardSt">-</span></div>
+    <label class="chk" title="Private Netze, das eigene Subnetz und VPNs kommen immer durch">
+      <input type="checkbox" id="guardOn" onchange="setGuard()">
+      Öffentliche IP-Adressen abweisen</label>
     <div class="actions">
       <button class="sec" onclick="openWifi()">WLAN einrichten</button>
       <button class="sec" onclick="openName()">Name &auml;ndern</button>
@@ -1178,6 +1182,25 @@ const EN = {
 'Hardware-Profil':'Hardware profile', 'WLAN einrichten':'Set up Wi-Fi',
 'Laufzeit':'Uptime', 'Betriebsstunden':'Operating hours',
 'WLAN-Ersatzverbindung':'WiFi as a standby link',
+'Öffentliche Adressen':'Public addresses',
+'Öffentliche IP-Adressen abweisen':'Turn away public IP addresses',
+'Private Netze, das eigene Subnetz und VPNs kommen immer durch':
+  'Private networks, the own subnet and VPNs always pass',
+'werden abgewiesen':'turned away', 'werden zugelassen':'let in',
+['Das Gerät ist offenbar aus dem Internet erreichbar. Bitte die Portfreigabe '
++ 'im Internetrouter prüfen.']:
+  'The device seems to be reachable from the internet. Please check the port '
++ 'forwarding of the internet router.',
+['Öffentliche IP-Adressen zulassen?\n\nÖffnet ein Internetrouter den Weg '
++ 'zum Gerät, erreicht es dann jeder im Internet. Von unterwegs ist ein VPN '
++ 'der richtige Weg.\n\nNötig ist das nur in Netzen, die intern öffentliche '
++ 'Adressen über mehrere Subnetze benutzen.']:
+  'Let public IP addresses in?\n\nIf an internet router opens the way to the '
++ 'device, everyone on the internet can reach it then. From elsewhere, a VPN '
++ 'is the right way.\n\nThis is only needed in networks that use public '
++ 'addresses internally, across several subnets.',
+'Nicht übernommen. Dieser Rechner hat selbst eine öffentliche Adresse und wäre dann ausgesperrt.':
+  'Not applied. This computer has a public address itself and would be locked out.',
 'WLAN übernimmt bei getrenntem Ethernet':
   'WiFi takes over when Ethernet is disconnected',
 'Ohne W5500 ist WLAN die einzige Verbindung.':
@@ -2397,6 +2420,17 @@ async function refresh(){
   $('fbRow').title = t(s.wifi_fallback_locked
       ? 'Ohne W5500 ist WLAN die einzige Verbindung.'
       : 'WLAN übernimmt bei getrenntem Ethernet');
+  const g = s.net_guard;
+  $('guardOn').checked = g.enabled;
+  $('guardSt').innerHTML = !g.enabled
+      ? '<span class="dot warn"></span>' + t('werden zugelassen')
+      : g.refused
+      ? '<span class="dot warn"></span>' + g.refused + ' ' + t('abgewiesen') + ', ' + t('zuletzt')
+        + ' ' + g.last_ip + ' (' + g.last_service + '), ' + ago(g.last_age)
+      : '<span class="dot ok"></span>' + t('werden abgewiesen');
+  $('guardSt').title = g.refused
+      ? t('Das Gerät ist offenbar aus dem Internet erreichbar. Bitte die Portfreigabe '
+        + 'im Internetrouter prüfen.') : '';
   $('devName').textContent  = s.device_name;
   $('hostName').textContent = s.device_name + '.local';
 
@@ -2561,6 +2595,19 @@ async function setFallback(){
   const body = new URLSearchParams({enabled: $('wifiFb').checked ? '1' : '0'});
   const r = await fetch('/api/wifi/fallback', {method:'POST', body});
   if(!r.ok) alert(t('Ohne W5500 ist WLAN die einzige Verbindung.'));
+  setTimeout(refresh, 300);
+}
+
+async function setGuard(){
+  const on = $('guardOn').checked;
+  if(!on && !confirm(t('Öffentliche IP-Adressen zulassen?\n\nÖffnet ein '
+            + 'Internetrouter den Weg zum Gerät, erreicht es dann jeder im '
+            + 'Internet. Von unterwegs ist ein VPN der richtige Weg.\n\nNötig '
+            + 'ist das nur in Netzen, die intern öffentliche Adressen über '
+            + 'mehrere Subnetze benutzen.'))){ $('guardOn').checked = true; return; }
+  const body = new URLSearchParams({enabled: on ? '1' : '0'});
+  const r = await fetch('/api/net/guard', {method:'POST', body});
+  if(r.status === 409) alert(t('Nicht übernommen. Dieser Rechner hat selbst eine öffentliche Adresse und wäre dann ausgesperrt.'));
   setTimeout(refresh, 300);
 }
 

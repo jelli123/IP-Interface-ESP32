@@ -28,6 +28,7 @@
 #include "knx_link.h"
 #include "knx_secure_crypto.h"
 #include "lpc_isp.h"
+#include "net_guard.h"
 #include "net_manager.h"
 #include "ota_service.h"
 #include "sd_card.h"
@@ -403,6 +404,20 @@ static String statusJson()
                 json += String(last >> 12) + "." + String((last >> 8) & 0x0F) + "." + String(last & 0xFF);
             }
             json += "\",\"last_age\":" + String(age);
+        }
+        json += "},";
+    }
+    {
+        const NetGuard::Refusals r = netGuard.refusals();
+
+        json += "\"net_guard\":{";
+        json += "\"enabled\":" + String(netGuard.enabled() ? "true" : "false") + ",";
+        json += "\"refused\":" + String(r.count);
+        if (r.count > 0)
+        {
+            json += ",\"last_ip\":\"" + NetGuard::text(r.ip) + "\"";
+            json += ",\"last_service\":\"" + String(NetGuard::serviceName(r.service)) + "\"";
+            json += ",\"last_age\":" + String(r.age);
         }
         json += "},";
     }
@@ -2568,10 +2583,20 @@ static void serve(AsyncWebServer& target, AsyncClient* client, uint32_t timeout)
     }
 }
 
+/** Get rid of a connection from a public address. The client is gone then. */
+static bool turnedAway(AsyncClient* client, NetGuard::Service service)
+{
+    if (netGuard.admit(ntohl(client->getRemoteAddress()), service)) return false;
+
+    client->abort();
+    delete client;
+    return true;
+}
+
 static void listen()
 {
     httpPort.onClient([](void*, AsyncClient* client) {
-        if (client == nullptr) return;
+        if (client == nullptr || turnedAway(client, NetGuard::HTTP)) return;
 
         // The provisioning access point stays plain: phones only open the
         // sign-in page over HTTP, and there is no name to certify yet.
@@ -2580,7 +2605,7 @@ static void listen()
     }, nullptr);
 
     httpsPort.onClient([](void*, AsyncClient* client) {
-        if (client == nullptr) return;
+        if (client == nullptr || turnedAway(client, NetGuard::HTTPS)) return;
 
         if (!TlsTransport::attach(client, TlsCert::context(), TlsCert::maxConnections()))
         {
@@ -2725,6 +2750,30 @@ void webServerBegin()
 
         request->send(200, "application/json",
                       "{\"status\":\"ok\",\"reboot_required\":true}");
+    });
+
+    // Turn away public IP addresses, see src/net_guard.h.
+    server.on("/api/net/guard", HTTP_POST, [](AsyncWebServerRequest* request) {
+        if (!mutationAllowed(request)) return;
+
+        if (!request->hasParam("enabled", true))
+        {
+            request->send(400, "application/json", "{\"error\":\"missing enabled\"}");
+            return;
+        }
+
+        const String value  = request->getParam("enabled", true)->value();
+        const bool   enable = value == "1" || value == "true";
+
+        if (enable && NetGuard::isPublic(ntohl(request->client()->getRemoteAddress())))
+        {
+            request->send(409, "application/json",
+                          "{\"error\":\"your own address is public, this would lock you out\"}");
+            return;
+        }
+
+        netGuard.enable(enable);
+        request->send(200, "application/json", "{\"status\":\"ok\"}");
     });
 
     registerCaptivePortalRoutes();

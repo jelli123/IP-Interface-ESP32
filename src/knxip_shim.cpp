@@ -13,6 +13,7 @@
 
 #include "knxip_secure_frames.h"
 #include "log_buffer.h"
+#include "net_guard.h"
 
 KnxIpShim knxIpShim;
 
@@ -210,6 +211,7 @@ int KnxIpShim::receive(uint8_t* buffer, uint16_t max, uint32_t& ip, uint16_t& po
         uint16_t fromPort = 0;
         int received = _udp.receive(buffer, max, fromIp, fromPort);
         if (received <= 0) return 0;
+        if (!netGuard.admit(fromIp, NetGuard::KNX_UDP)) continue;
 
         uint16_t length = (uint16_t)received;
         Source src{-1, fromIp, fromPort, KnxIpSecure::NO_SESSION, 0, false, 0};
@@ -235,6 +237,16 @@ bool KnxIpShim::acceptTcp()
     NetworkClient client = tcpServer.accept();
     if (!client) return false;
 
+    IPAddress      remote   = client.remoteIP();
+    const uint32_t remoteIp = ((uint32_t)remote[0] << 24) | ((uint32_t)remote[1] << 16) |
+                              ((uint32_t)remote[2] << 8) | remote[3];
+
+    if (!netGuard.admit(remoteIp, NetGuard::KNX_TCP))
+    {
+        client.stop();
+        return false;
+    }
+
     for (uint8_t i = 0; i < MAX_TCP; i++)
     {
         if (_tcp[i].used) continue;
@@ -247,9 +259,7 @@ bool KnxIpShim::acceptTcp()
         t.skip      = 0;
         t.lastRx    = millis();
 
-        IPAddress remote = client.remoteIP();
-        t.ip   = ((uint32_t)remote[0] << 24) | ((uint32_t)remote[1] << 16) |
-                 ((uint32_t)remote[2] << 8) | remote[3];
+        t.ip   = remoteIp;
         t.port = client.remotePort();
 
         _stats.tcpAccepted++;

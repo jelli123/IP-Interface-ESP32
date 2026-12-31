@@ -41,6 +41,7 @@ NCN5130-Transceiver; hier sitzt stattdessen ein Selfbus-Interface am UART.
 | HTTPS | Dashboard und API nur verschlüsselt, mit selbst erzeugtem oder eigenem Zertifikat |
 | mDNS | `https://sbip.local` |
 | CSRF-Schutz | Origin-Prüfung auf allen schreibenden Endpunkten |
+| Sperre für öffentliche Adressen | wer mit einer öffentlichen IP-Adresse kommt, wird abgewiesen; abschaltbar |
 
 ---
 
@@ -1544,6 +1545,41 @@ dafür die naheliegende Wahl.
 Ein separates API-Token gibt es bewusst nicht: Es könnte nichts, was das
 Passwort nicht kann, und wäre ein zweiter Ort für Fehler.
 
+### Öffentliche Adressen
+
+Eine Portfreigabe im Internetrouter genügt, und das Gerät steht im Internet.
+Die meisten Router lassen dabei die Absenderadresse stehen. Eine öffentliche
+Absenderadresse heißt also, dass genau das passiert ist. Deshalb weist das
+Gerät sie ab Werk ab, auf allen Wegen ([src/net_guard.cpp](src/net_guard.cpp)):
+
+| Dienst | Was passiert |
+|---|---|
+| Dashboard und API, Port 80 und 443 | Verbindung zurückgesetzt, noch vor dem TLS-Handshake |
+| KNXnet/IP über TCP, Port 3671 | Verbindung geschlossen, bevor ein Rahmen gelesen wird |
+| KNXnet/IP über UDP, Port 3671 | Paket verworfen, der KNX-Stack sieht es nicht |
+
+Durch kommen immer:
+
+* private Netze: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+  `169.254.0.0/16`
+* `100.64.0.0/10`, das VPNs wie Tailscale benutzen
+* das eigene Subnetz des Geräts, auch wenn es aus öffentlichen Adressen besteht
+
+Was das Gerät selbst abruft, NTP und Online-Update, betrifft die Sperre nicht.
+
+Die Karte *Netzwerk* zeigt, wie viele abgewiesen wurden und wer zuletzt. Steht
+dort etwas, gehört die Portfreigabe im Internetrouter gelöscht. Das Protokoll
+meldet den ersten Versuch und danach höchstens einen alle zehn Minuten.
+
+**Abschalten** lässt sie sich in derselben Karte, ohne Neustart. Nötig ist das
+nur in Netzen, die intern öffentliche Adressen über mehrere Subnetze benutzen.
+Wer dort ausgesperrt ist, erreicht das Gerät weiterhin aus dessen eigenem
+Subnetz. Wieder einschalten kann die Sperre nur, wer selbst durchkommt.
+
+> **Eine Firewall ist das nicht.** Setzt der Internetrouter bei der Freigabe
+> seine eigene Adresse als Absender ein, sieht das Gerät eine private und lässt
+> sie durch. Von unterwegs führt der Weg deshalb weiter über ein VPN.
+
 ---
 
 ## REST-API
@@ -1557,6 +1593,7 @@ Nur über HTTPS, siehe *HTTPS*. Im Einrichtungs-Accesspoint über HTTP.
 | POST | `/api/wifi/connect` | `ssid`, `password` → speichern + Neustart |
 | POST | `/api/wifi/ap_mode` | Zugangsdaten löschen, AP starten |
 | POST | `/api/wifi/fallback` | `enabled=1\|0` → WLAN-Ersatzverbindung |
+| POST | `/api/net/guard` | `enabled=1\|0` → [öffentliche Adressen abweisen](#öffentliche-adressen) |
 | POST | `/api/name` | `name=` → Geräte- und mDNS-Name |
 | POST | `/api/progmode` | `state=on\|off\|toggle` |
 | POST | `/api/knx/ets_access` | `tp=`, `tunnel=`, `routing=` je `1\|0` → ETS-Zugriff pro Weg |
@@ -3366,6 +3403,7 @@ Bei `no_fat` und `error` versucht es die Firmware jede Minute erneut.
 | [src/hw_config.cpp](src/hw_config.cpp) | Hardware-Profil, Validierung, Failsafe |
 | [src/knx_link.cpp](src/knx_link.cpp) | KNX-Stack, TP-Link-Überwachung, Statistik |
 | [src/net_manager.cpp](src/net_manager.cpp) | WLAN, AP, Captive Portal |
+| [src/net_guard.cpp](src/net_guard.cpp) | Öffentliche IP-Adressen abweisen |
 | [src/button_service.cpp](src/button_service.cpp) | Taster entprellen, Druckdauer, Funktionen |
 | [src/status_led.cpp](src/status_led.cpp) | LEDs, einfach und adressierbar |
 | [src/eth_interface.cpp](src/eth_interface.cpp) | W5500-Erkennung und Link-Überwachung |

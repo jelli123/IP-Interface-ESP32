@@ -25,6 +25,7 @@
 #include "knx_secure_crypto.h"
 #include "knx_secure_store.h"
 #include "lpc_isp.h"
+#include "net_guard.h"
 #include "net_manager.h"
 #include "ota_service.h"
 #include "sd_card.h"
@@ -164,6 +165,9 @@ void setup()
      * tcpip_send_msg_wait_sem() and the device reboots in a loop.
      */
     Network.begin();
+
+    // Before the first service listens.
+    netGuard.begin();
 
     /*
      * Ethernet before everything else.
