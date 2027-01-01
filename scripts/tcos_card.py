@@ -30,9 +30,11 @@ import ctypes
 import hashlib
 import json
 import sys
+import threading
 
 PIN_TIMEOUT = 60        # seconds to type in the PIN
 NEW_PIN_TIMEOUT = 120   # the same for a new one, which is typed in twice
+PATIENCE = 10           # seconds for other programs to be done with the card
 NULL_PIN = bytes(6)     # what a new card has instead: not digits, but zeros
 SLOTS = range(1, 7)     # key files 4E03 to 4E08
 KEY_LENGTH = 256        # RSA-2048
@@ -64,18 +66,19 @@ class CardError(Exception):
 class Reader:
     """A card in a reader, by way of pcscd."""
 
-    SCOPE_SYSTEM, SHARE_EXCLUSIVE, PROTOCOL_T1 = 2, 1, 2
+    SCOPE_SYSTEM, SHARE_SHARED, PROTOCOL_T1 = 2, 2, 2
     LEAVE_CARD, RESET_CARD = 0, 1
+    NO_READER, IN_USE, WAS_RESET = 0x8010002E, 0x8010000B, 0x80100068
     GET_FEATURES = 0x42000000 + 3400
     VERIFY_PIN_DIRECT, MODIFY_PIN_DIRECT = 0x06, 0x07
 
     ERRORS = {
         0x8010001D: "pcscd is not running",
-        0x8010002E: "no card reader found",
+        NO_READER: "no card reader found",
         0x8010000C: "no card in the reader",
         0x80100066: "the card does not answer - is it the right way round?",
         0x80100069: "the card has been removed",
-        0x8010000B: "another program is using the card",
+        IN_USE: "another program is using the card",
         0x8010006A: "pcscd refuses access - try it in a terminal of the desktop",
     }
 
@@ -111,22 +114,56 @@ class Reader:
         names = ctypes.create_string_buffer(length.value)
         self._call("SCardListReaders", self._context, None, names, ctypes.byref(length))
 
-        status = 0x8010002E
-        for name in filter(None, names.raw.split(b"\0")):
-            status = self._status(
-                "SCardConnect", self._context, name, ctypes.c_ulong(self.SHARE_EXCLUSIVE),
-                ctypes.c_ulong(self.PROTOCOL_T1), ctypes.byref(self._card),
-                ctypes.byref(ctypes.c_ulong()))
-            if status == 0:
-                self._call("SCardBeginTransaction", self._card)
-                return
-        raise CardError(self.ERRORS.get(status, "SCardConnect: error %08X" % status))
+        # While another program has the card to itself, these calls do not return.
+        result = []
+        attempt = threading.Thread(daemon=True, target=lambda: result.append(
+            self._open(filter(None, names.raw.split(b"\0")))))
+        attempt.start()
+        attempt.join(PATIENCE)
+
+        status = result[0] if result else self.IN_USE
+        if status != 0:
+            raise CardError(self.ERRORS.get(status, "SCardConnect: error %08X" % status))
+
+    def _open(self, names):
+        """Open the card and lock all others out, returns the status.
+
+        Mail clients and browsers with a module for smart cards open every card
+        that is put in and never close it, so it cannot be had exclusively. The
+        transaction does the same: until it ends, pcscd refuses whatever others
+        send to the card. The reset is for a PIN they may have given before.
+        """
+        mode = ctypes.c_ulong(self.SHARE_SHARED), ctypes.c_ulong(self.PROTOCOL_T1)
+        protocol = ctypes.byref(ctypes.c_ulong())
+
+        def reconnect(disposition):
+            return self._status("SCardReconnect", self._card, *mode,
+                                ctypes.c_ulong(disposition), protocol)
+
+        status = self.NO_READER
+        for name in names:
+            status = self._status("SCardConnect", self._context, name, *mode,
+                                  ctypes.byref(self._card), protocol)
+            if status != 0:
+                continue
+            status = self._status("SCardBeginTransaction", self._card)
+            while status == self.WAS_RESET:     # by the one who had it before
+                status = (reconnect(self.LEAVE_CARD) or
+                          self._status("SCardBeginTransaction", self._card))
+            return status or reconnect(self.RESET_CARD)
+        return status
 
     def close(self):
-        """Reset the card, which makes it forget that the PIN was right."""
+        """Reset the card, which makes it forget that the PIN was right.
+
+        This has to come with the end of the transaction. SCardDisconnect lets
+        the others in first and resets the card after that.
+        """
         if self._card:
-            self._status("SCardEndTransaction", self._card, ctypes.c_ulong(self.LEAVE_CARD))
-            self._status("SCardDisconnect", self._card, ctypes.c_ulong(self.RESET_CARD))
+            ended = self._status("SCardEndTransaction", self._card,
+                                 ctypes.c_ulong(self.RESET_CARD))
+            self._status("SCardDisconnect", self._card,
+                         ctypes.c_ulong(self.RESET_CARD if ended else self.LEAVE_CARD))
         self._status("SCardReleaseContext", self._context)
 
     def transmit(self, command):

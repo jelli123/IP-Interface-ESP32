@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
@@ -98,6 +99,86 @@ class FakeReader:
             block = int.from_bytes(command[8:264], "big")
             return pow(block, self.private, self.modulus).to_bytes(256, "big") + b"\x90\x00"
         return b"\x90\x00"
+
+
+class FakeService:
+    """pcscd with one card, which another program has open and may be using.
+
+    Follows pcsc-lite 2.0.3: who has the lock keeps the others out, a reset has
+    to be acknowledged by everybody else, and SCardDisconnect drops the lock
+    before it resets the card.
+    """
+
+    SHARED, LEAVE, RESET = 2, 0, 1
+
+    def __init__(self, busy=0, resets=False, exclusive=False):
+        self.busy, self.resets, self.exclusive = busy, resets, exclusive
+        self.locked, self.was_reset = False, False
+        self.pin_right = True       # given by the other program
+        self.exposed = False        # the PIN was right while others had access
+        self.calls = []
+
+        def function(name):
+            def call(*args):
+                self.calls.append(name)
+                return getattr(self, name)(*args)
+            return call
+
+        self.library = type("Library", (), {
+            name: staticmethod(function(name)) for name in dir(self) if name.startswith("SCard")})
+
+    def SCardEstablishContext(self, *_):
+        return 0
+
+    def SCardReleaseContext(self, *_):
+        return 0
+
+    def SCardListReaders(self, context, groups, names, length):
+        if names:
+            names.raw = b"Reader 00 00\0\0"
+        length._obj.value = 14
+        return 0
+
+    def SCardConnect(self, context, name, share, protocols, card, protocol):
+        if self.exclusive or share.value != self.SHARED:
+            return 0x8010000B
+        card._obj.value = 1
+        return 0
+
+    def SCardBeginTransaction(self, card):
+        while self.busy > 0:        # the real one does not return either
+            self.busy -= 0.01
+            time.sleep(0.01)
+            self.was_reset = self.resets
+        if self.was_reset:
+            return 0x80100068
+        self.locked = True
+        return 0
+
+    def SCardReconnect(self, card, share, protocols, disposition, protocol):
+        if disposition.value == self.RESET:
+            self.reset()
+        self.was_reset = False
+        return 0
+
+    def SCardEndTransaction(self, card, disposition):
+        if disposition.value == self.RESET:
+            self.reset()
+        self.unlock()
+        return 0
+
+    def SCardDisconnect(self, card, disposition):
+        self.unlock()
+        if disposition.value == self.RESET:
+            self.reset()
+        return 0
+
+    def reset(self):
+        self.pin_right = False
+
+    def unlock(self):
+        self.exposed = self.exposed or self.pin_right
+        self.locked = False
 
 
 def throw_away_key():
@@ -201,6 +282,31 @@ def main():
     reader, set_pin = ready()
     expect("no new PIN of another card",
            refused(set_pin, CARD.replace("8", "9")) and not reader.changed)
+
+    def reader_of(service):
+        library, tcos_card.ctypes.CDLL = tcos_card.ctypes.CDLL, lambda name: service.library
+        try:
+            return tcos_card.Reader()
+        finally:
+            tcos_card.ctypes.CDLL = library
+
+    service = FakeService()
+    reader = reader_of(service)
+    expect("opens a card that another program has open", service.locked)
+    expect("does not go on with a PIN given there", not service.pin_right)
+    service.pin_right = True
+    reader.close()
+    expect("lets nobody in before the PIN is forgotten",
+           not service.locked and not service.pin_right and not service.exposed)
+    service = FakeService(busy=0.1)
+    reader_of(service)
+    expect("waits until the other one is done", service.locked)
+    service = FakeService(busy=0.1, resets=True)
+    reader_of(service)
+    expect("minds no reset by the other one", service.locked and not service.pin_right)
+    tcos_card.PATIENCE = 0.1
+    expect("but does not wait for ever", refused(reader_of, FakeService(busy=1)))
+    expect("gives up at once if it is taken", refused(reader_of, FakeService(exclusive=True)))
 
     # Byte by byte, since no reader is around to complain: PC/SC part 10, 2.6.
     asked = []
