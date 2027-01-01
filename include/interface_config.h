@@ -368,8 +368,10 @@
  *
  * Expected layout, sha256 is mandatory:
  *   { "version": "1.2.3",
- *     "ota": { "ESP32": { "path": "firmware_esp32.bin",
- *                        "sha256": "<64 hex>" } } }
+ *     "ota": { "ESP32-S3": { "path": "firmware_esp32s3.bin",
+ *                            "sha256": "<64 hex>" } } }
+ *
+ * The image has to be signed, scripts/release.py writes both.
  */
 #define UPDATE_MANIFEST_URL   ""
 

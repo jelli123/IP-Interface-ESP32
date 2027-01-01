@@ -1,8 +1,9 @@
 #!/bin/sh
 # Build and run the host tests of KNX Secure: the frames and cryptography,
 # the management access policies and the bounds of the memory services. The
-# address ranges that may reach the device. And the TLS layer of the
-# dashboard, against the client side of mbedTLS.
+# address ranges that may reach the device. What is split off a signed
+# firmware file. And the TLS layer of the dashboard, against the client side
+# of mbedTLS.
 #
 # Needs a C++ compiler and one PlatformIO build before it, which fetches the
 # KNX stack: its portable AES stands in for mbedTLS here.
@@ -55,6 +56,11 @@ ${CXX:-g++} -std=c++17 -Wall -Wextra -O1 \
     "$root/test/net_address_test.cpp" \
     -o "$out/net_address_test"
 
+${CXX:-g++} -std=c++17 -Wall -Wextra -O1 \
+    -I "$root/src" \
+    "$root/test/fw_trailer_test.cpp" \
+    -o "$out/fw_trailer_test"
+
 ${CXX:-g++} -std=c++17 -Wall -Wextra -O1 -DKNXSEC_HOST_TEST \
     -DECB=1 -DCBC=0 -DCTR=0 \
     -I "$root/src" -I "$stack" \
@@ -104,6 +110,8 @@ echo
 "$out/memory_guard_test"
 echo
 "$out/net_address_test"
+echo
+"$out/fw_trailer_test"
 echo
 "$out/security_proxy_test"
 echo

@@ -19,6 +19,7 @@
 #include "ets_access.h"
 #include "knxip_shim.h"
 #include "fw_hash.h"
+#include "fw_signature.h"
 #include "hour_meter.h"
 #include "hw_config.h"
 #include "interface_config.h"
@@ -61,12 +62,17 @@ static AsyncServer httpsPort(443);
  * Only ever touched from the async_tcp task, and only on behalf of the request
  * that g_upload has let in, so no locking is needed.
  */
-static FwHash g_uploadHash;
+static FwHash      g_uploadHash;
+static FwSignature g_uploadSignature;
 static String g_uploadSha256;
 static bool   g_uploadHashFailed = false;
 /* Reason the upload never got off the ground. Update.errorString() cannot
  * carry it: a refused begin() leaves the previous error in place. */
 static String g_uploadError;
+
+/* Set when the image was refused for its signature: "missing" or "wrong".
+ * The dashboard asks whether it should be installed all the same. */
+static const char* g_uploadUnsigned = nullptr;
 
 /** Update has been started by an upload and not been ended yet. */
 static bool g_uploadWriting = false;
@@ -1458,6 +1464,10 @@ static void registerOtaRoutes()
      * partition is switched, so a corrupt or truncated upload cannot brick the
      * device. X-MD5 is still accepted for tooling that only produces MD5, but
      * SHA-256 takes precedence when both are present.
+     *
+     * An image that scripts/release.py has not signed, or not with our key, is
+     * refused with 422. "X-Allow-Unsigned: 1" takes it nevertheless, for a
+     * build of one's own: whoever may upload here could use the USB port too.
      */
     // Exact: without it this handler also takes POST /api/ota/switch, and a
     // request meant to change the boot slot is answered with "upload
@@ -1492,10 +1502,18 @@ static void registerOtaRoutes()
                                                        : String(Update.errorString());
 
             String body = ok ? String("{\"status\":\"ok\"}")
-                             : String("{\"error\":\"") + reason + "\"}";
+                             : String("{\"error\":\"") + reason + "\"";
+            int    code = ok ? 200 : 500;
+
+            if (!ok && g_uploadUnsigned != nullptr)
+            {
+                body += String(",\"signature\":\"") + g_uploadUnsigned + "\"";
+                code = 422;
+            }
+            if (!ok) body += "}";
 
             AsyncWebServerResponse* response =
-                request->beginResponse(ok ? 200 : 500, "application/json", body);
+                request->beginResponse(code, "application/json", body);
             response->addHeader("Connection", "close");
             request->send(response);
 
@@ -1520,6 +1538,7 @@ static void registerOtaRoutes()
                 g_uploadSha256 = "";
                 g_uploadHashFailed = false;
                 g_uploadError = "";
+                g_uploadUnsigned = nullptr;
 
                 sysLog.printf("OTA: upload start: %s\n", logSafe(filename).c_str());
 
@@ -1537,6 +1556,7 @@ static void registerOtaRoutes()
                     return;
                 }
                 g_uploadWriting = true;
+                g_uploadSignature.begin();
 
                 sysLog.printf("OTA: target partition holds %u bytes\n",
                               (unsigned)Update.size());
@@ -1600,9 +1620,10 @@ static void registerOtaRoutes()
                     g_uploadError = Update.errorString();
                     discardUpload();
                 }
-                else if (g_uploadSha256.length() > 0)
+                else
                 {
-                    g_uploadHash.update(data, len);
+                    g_uploadSignature.update(data, len);
+                    if (g_uploadSha256.length() > 0) g_uploadHash.update(data, len);
                 }
             }
 
@@ -1624,6 +1645,24 @@ static void registerOtaRoutes()
                         return;
                     }
                     sysLog.println("OTA: SHA-256 ok");
+                }
+
+                FwSignature::Result signature = g_uploadSignature.finish();
+                if (signature != FwSignature::VALID)
+                {
+                    bool missing = signature == FwSignature::MISSING;
+
+                    if (request->header("X-Allow-Unsigned") != "1")
+                    {
+                        g_uploadUnsigned = missing ? "missing" : "wrong";
+                        g_uploadError = missing ? "the image is not signed"
+                                                : "the signature does not fit";
+                        sysLog.println("OTA: " + g_uploadError + " - refused");
+                        Update.abort();
+                        return;
+                    }
+                    sysLog.printf("OTA: %s signature, taken on request\n",
+                                  missing ? "no" : "wrong");
                 }
 
                 if (!Update.end(true))

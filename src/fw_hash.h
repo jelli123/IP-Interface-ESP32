@@ -21,6 +21,8 @@ public:
     /** Length of a SHA-256 digest as lower case hex, without the terminator. */
     static const size_t HEX_LENGTH = 64;
 
+    static const size_t DIGEST_LENGTH = 32;
+
     FwHash();
     ~FwHash();
 
@@ -32,6 +34,9 @@ public:
 
     /** Close the digest. Further update() calls are ignored. */
     void finish();
+
+    /** The DIGEST_LENGTH octets of the digest, zeros before finish(). */
+    const uint8_t* digest() const { return _digest; }
 
     /** @return the digest as lower case hex, empty before finish() */
     String hex() const;
@@ -53,7 +58,7 @@ public:
 
 private:
     mbedtls_sha256_context _ctx;
-    uint8_t                _digest[32] = {0};
+    uint8_t                _digest[DIGEST_LENGTH] = {0};
     bool                   _running = false;
     bool                   _done    = false;
 };

@@ -10,6 +10,7 @@
 
 #include "build_info.h"
 #include "fw_hash.h"
+#include "fw_signature.h"
 #include "hw_config.h"
 #include "interface_config.h"
 #include "json_util.h"
@@ -197,9 +198,9 @@ void OtaService::checkTask(void* arg)
     (void)arg;
 
     WiFiClientSecure client;
-    // The manifest carries a SHA-256 for the image, which is the integrity
-    // check that matters here. Pinning a CA would need firmware updates
-    // whenever the issuer rotates - the exact thing we are trying to enable.
+    // Whoever answers here cannot slip in an image: that needs a signature,
+    // see installTask(). Pinning a CA would need firmware updates whenever
+    // the issuer rotates - the exact thing we are trying to enable.
     client.setInsecure();
 
     HTTPClient https;
@@ -349,6 +350,9 @@ void OtaService::installTask(void* arg)
     FwHash hash;
     hash.begin();
 
+    FwSignature signature;
+    signature.begin();
+
     // Read explicitly instead of using Update.writeStream(): that helper peeks
     // the stream before its read loop, and on some WiFiClientSecure versions
     // the peek desyncs the stream by one byte, producing a bogus digest.
@@ -394,6 +398,7 @@ void OtaService::installTask(void* arg)
             break;
         }
         hash.update(buffer, (size_t)got);
+        signature.update(buffer, (size_t)got);
         written    += (size_t)got;
         g_progress  = written;
     }
@@ -424,6 +429,40 @@ void OtaService::installTask(void* arg)
         return;
     }
 
+    /*
+     * The manifest is not signed. All it can do is point to an image that is,
+     * and that one has to be newer by its own account: an old release with a
+     * known hole carries a valid signature as well.
+     */
+    String refusal;
+
+    switch (signature.finish())
+    {
+    case FwSignature::MISSING:
+        refusal = "the image is not signed - rejected";
+        break;
+    case FwSignature::WRONG:
+        refusal = "the signature does not fit - image rejected";
+        break;
+    case FwSignature::VALID:
+        if (compareVersions(signature.version(), FIRMWARE_VERSION) <= 0)
+        {
+            refusal = "the image is version " + signature.version() + ", not newer - rejected";
+        }
+        break;
+    }
+
+    if (refusal.length() > 0)
+    {
+        sysLog.println("OTA: " + refusal);
+        setError(refusal);
+        Update.abort();
+        https.end();
+        g_state = FAILED;
+        vTaskDelete(nullptr);
+        return;
+    }
+
     if (!Update.end(true))
     {
         setError(String("Update.end: ") + Update.errorString());
@@ -435,7 +474,7 @@ void OtaService::installTask(void* arg)
 
     https.end();
     g_state = DONE;
-    sysLog.printf("Online OTA: %u bytes written, SHA-256 ok - rebooting\n", (unsigned)written);
+    sysLog.printf("Online OTA: %u bytes written, SHA-256 and signature ok - rebooting\n", (unsigned)written);
 
     delay(2000); // let the frontend poll the status one last time
     ESP.restart();

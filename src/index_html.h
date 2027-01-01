@@ -471,6 +471,8 @@ small{color:var(--dim)} small.warn{color:var(--warn)}
       <input type="file" id="fw" accept=".bin" style="display:none" onchange="upload()">
       <button class="sec" id="swBtn" onclick="switchPart()">Partition wechseln</button>
     </div>
+    <p><small>Online installiert das Gerät nur signierte Firmware. Beim Hochladen
+    fragt es nach, wenn einer Datei die Signatur fehlt.</small></p>
     <label style="display:block;margin-top:10px;font-size:12px;color:var(--dim)">
       SHA-256 der Datei (optional, aus <code>sha256sum</code>)</label>
     <input id="fwHash" placeholder="64 Hex-Zeichen &ndash; leer = ungeprüft">
@@ -1814,6 +1816,10 @@ const EN = {
   'Invalid pins are rejected. If the device fails to boot twice with a new '
 + 'profile, it falls back to the image defaults on its own. Holding the '
 + 'button while powering up forces the same.',
+['Online installiert das Gerät nur signierte Firmware. Beim Hochladen '
++ 'fragt es nach, wenn einer Datei die Signatur fehlt.']:
+  'The online update installs signed firmware only. An upload asks first '
++ 'when a file carries no signature.',
 
 'Passwort':'Password', 'leer = aus':'empty = off',
 'z.B. 0/0/1 \u2013 leer = aus':'e.g. 0/0/1 \u2013 empty = off',
@@ -2086,6 +2092,17 @@ const EN = {
   'Install the firmware now? The device restarts afterwards.',
 'Kein SHA-256 angegeben. Firmware ungeprüft übertragen?':
   'No SHA-256 given. Transfer the firmware unverified?',
+['Diese Firmware ist nicht signiert. Das Gerät kann nicht feststellen, von '
++ 'wem sie stammt.\n\nNur fortfahren, wenn sie selbst gebaut ist oder die '
++ 'Quelle sicher bekannt ist.\n\nTrotzdem installieren?']:
+  'This firmware is not signed. The device cannot tell who made it.\n\nOnly '
++ 'go on if you built it yourself or know the source for certain.\n\n'
++ 'Install it anyway?',
+['Die Signatur dieser Firmware passt nicht zu diesem Gerät. Entweder ist sie '
++ 'mit einem anderen Schlüssel signiert, oder die Datei wurde '
++ 'verändert.\n\nTrotzdem installieren?']:
+  'The signature of this firmware does not fit this device. Either it was '
++ 'made with another key, or the file has been changed.\n\nInstall it anyway?',
 'Zur\u00fccksetzen fehlgeschlagen.':'Reset failed.',
 'KNX-Konfiguration gel\u00f6scht. Das Ger\u00e4t startet neu.':
   'KNX configuration cleared. The device restarts.',
@@ -5221,12 +5238,35 @@ async function sha256Hex(file){
   return [...new Uint8Array(dig)].map(b=>b.toString(16).padStart(2,'0')).join('');
 }
 
+/* Hängt an der Datei eine Signatur (src/fw_trailer.h)? Ob sie auch stimmt,
+ * prüft das Gerät - hier geht es nur darum, vor dem Hochladen zu fragen. */
+async function hasSignature(file){
+  return await file.slice(-96, -88).text() === 'SBIPSIG1';
+}
+
+function sendFirmware(file, hash, unsigned){
+  const fd = new FormData();
+  fd.append('firmware', file);
+
+  const headers = {};
+  if(/^[0-9a-f]{64}$/.test(hash)) headers['X-SHA256'] = hash;
+  if(unsigned) headers['X-Allow-Unsigned'] = '1';
+
+  $('updState').textContent = t('lade hoch...');
+  return fetch('/api/ota', {method:'POST', body:fd, headers});
+}
+
 async function upload(){
   const file = $('fw').files[0];
   if(!file) return;
   // Clear the picker, otherwise choosing the same file after a failed attempt
   // fires no change event and the button appears dead.
   $('fw').value = '';
+
+  const unsigned = !await hasSignature(file);
+  if(unsigned && !confirm(t('Diese Firmware ist nicht signiert. Das Gerät kann nicht '
+      + 'feststellen, von wem sie stammt.\n\nNur fortfahren, wenn sie selbst gebaut '
+      + 'ist oder die Quelle sicher bekannt ist.\n\nTrotzdem installieren?'))) return;
 
   let hash = $('fwHash').value.trim().toLowerCase();
 
@@ -5238,15 +5278,14 @@ async function upload(){
 
   if(!hash && !confirm(t('Kein SHA-256 angegeben. Firmware ungeprüft übertragen?'))) return;
 
-  $('updState').textContent = t('lade hoch...');
-  const fd = new FormData();
-  fd.append('firmware', file);
-
-  const headers = {};
-  if(/^[0-9a-f]{64}$/.test(hash)) headers['X-SHA256'] = hash;
-
   let r;
-  try { r = await fetch('/api/ota', {method:'POST', body:fd, headers}); }
+  try {
+    r = await sendFirmware(file, hash, unsigned);
+    if(r.status === 422 && !unsigned && confirm(t('Die Signatur dieser Firmware passt '
+        + 'nicht zu diesem Gerät. Entweder ist sie mit einem anderen Schlüssel signiert, '
+        + 'oder die Datei wurde verändert.\n\nTrotzdem installieren?')))
+      r = await sendFirmware(file, hash, true);
+  }
   catch(e){ $('updState').textContent = t('Übertragung abgebrochen'); return; }
 
   if(r.ok){

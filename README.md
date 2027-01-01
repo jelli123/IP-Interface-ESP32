@@ -29,6 +29,7 @@ NCN5130-Transceiver; hier sitzt stattdessen ein Selfbus-Interface am UART.
 | KNXnet/IP v2 | Tunnelling v2 (Feature-Dienste), Device Management v2 (cEMI-Transportschicht), Routing mit IP System Broadcast |
 | **Geräteidentität** | im Dashboard einstellbar oder aus einer knxprod eingelesen, mit Prüfung der Ladeprozedur |
 | OTA-Update | Datei-Upload **und** Online-Pull aus einem Manifest |
+| Signierte Updates | online nur mit gültiger Signatur, beim Upload mit Rückfrage |
 | **LPC-Programmierung** | SB-Interface über zwei GPIO erkennen und flashen |
 | Anti-Brick | zwei App-Partitionen + Bootloader-Rollback |
 | WLAN-Watchdog | erkennt stille Abbrüche und verlorene DHCP-Leases |
@@ -1173,22 +1174,33 @@ Zahl der Commits bis zu diesem Stand plus 1000: Derselbe Commit hat immer
 dieselbe. Ein `+` hinter dem Hash heißt, dass nicht eingecheckte Änderungen
 darin stecken. Ohne Git oder in einem flachen Klon (`--depth`) ist sie 0.
 
-### Image bauen und ablegen
+### Release bauen und signieren
 
-[scripts/release.py](scripts/release.py) baut die Umgebungen, benennt die
-Images nach Umgebung und Version und schreibt das passende Manifest daneben:
-
-```powershell
-python scripts\release.py                  # alle Umgebungen
-python scripts\release.py -e esp32s3       # nur diese
-python scripts\release.py --no-build       # nur einsammeln
-```
+Ein Release ist ein Befehl:
 
 ```bash
 python scripts/release.py
-python scripts/release.py -e esp32s3
-python scripts/release.py --no-build
 ```
+
+[scripts/release.py](scripts/release.py) fragt nach dem Passwort des
+Schlüssels, baut, signiert, prüft die Signatur und sagt, was danach
+einzuchecken ist. Gebaut und signiert wird auf dem eigenen Rechner, GitHub
+verteilt nur die fertigen Dateien. Wer dort eindringt, kann sie austauschen,
+aber nicht signieren.
+
+Vorher gehört die Version in
+[include/interface_config.h](include/interface_config.h) erhöht
+(`FIRMWARE_VERSION`) und alles eingecheckt: Aus nicht eingecheckten Quellen
+signiert das Skript nichts. Liegt eine Datei desselben Namens bereits im Git,
+warnt es.
+
+| Aufruf | Wirkung |
+|---|---|
+| `release.py` | alle Umgebungen bauen und signieren |
+| `release.py -e esp32s3` | nur diese |
+| `release.py --no-build` | nur signieren, was schon gebaut ist |
+| `release.py --key DATEI` | Schlüssel von einer anderen Stelle |
+| `release.py --new-key` | Schlüssel anlegen, einmalig |
 
 Ergebnis in `release/`:
 
@@ -1197,21 +1209,37 @@ firmware_esp32s3_<Version>.bin
 manifest.json
 ```
 
-Die Version kommt aus `FIRMWARE_VERSION` in
-[include/interface_config.h](include/interface_config.h) und wird **nicht**
-automatisch erhöht – ein Release ist eine Entscheidung, kein Nebenprodukt.
-Liegt eine Datei desselben Namens bereits im Git, sagt das Skript das: Dann
-gehört die Versionsnummer erhöht, bevor gebaut wird.
+#### Der Schlüssel
 
-Das Manifest ist nach **Chipfamilie** geschlüsselt, genau wie
-`UPDATE_CHIP_KEY` in [src/ota_service.cpp](src/ota_service.cpp) – ein Gerät
-sucht immer nur seinen eigenen Eintrag. `esp32s3_trace` bekommt deshalb eine
-Datei, aber **keinen** Manifest-Eintrag: Den hat schon `esp32s3`.
+Er liegt außerhalb des Repositorys in `~/.config/sbip/firmware-key.pem` und ist
+mit einem Passwort verschlüsselt. Angelegt wird er einmal mit `--new-key`.
+Seine öffentliche Hälfte schreibt das Skript nach
+[include/firmware_key.h](include/firmware_key.h), über sie kennt ihn jedes
+Gerät. Nötig ist dafür `openssl` im Pfad; unter Windows bringt Git es mit, in
+`C:\Program Files\Git\usr\bin`.
+
+* **Sichern:** Datei und Passwort in den Passwortmanager, dazu eine Kopie der
+  Datei auf einen USB-Stick.
+* **Neuer Rechner:** die Datei aus der Sicherung an dieselbe Stelle legen.
+  Fehlt sie, nennt das Skript den Ort.
+* **Verloren:** mit `--new-key` einen neuen anlegen. Geräte mit dem alten
+  lehnen Online-Updates dann ab und brauchen einmal einen Upload von Hand.
+* **Eigener Fork:** ebenfalls `--new-key`. Die eigenen Geräte nehmen danach nur
+  noch die eigenen Updates.
+
+Eine Signatur gilt für alles, was im Image steckt, auch für die Bibliotheken.
+Deshalb stehen sie in [platformio.ini](platformio.ini) alle auf einem festen
+Stand und nicht auf einem Branch.
+
+#### Das Manifest
+
+Es ist nach **Chipfamilie** geschlüsselt, genau wie `UPDATE_CHIP_KEY` in
+[src/ota_service.cpp](src/ota_service.cpp) – ein Gerät sucht immer nur seinen
+eigenen Eintrag. `esp32s3_trace` bekommt deshalb eine Datei, aber **keinen**
+Manifest-Eintrag: Den hat schon `esp32s3`.
 
 Die Buildnummer steht als `build` im Manifest. Das Gerät liest sie nicht, aber
-sie beantwortet später die Frage, welcher Stand das eigentlich war. Das Skript
-liest sie aus dem Image selbst und warnt, wenn es aus nicht eingecheckten
-Quellen gebaut wurde.
+sie beantwortet später die Frage, welcher Stand das eigentlich war.
 
 > Binärdateien im Repository lassen es wachsen. Wer das vermeiden will, hängt
 > dieselben Dateien an ein **GitHub-Release** und trägt dessen Download-URL als
@@ -1634,7 +1662,7 @@ Nur über HTTPS, siehe *HTTPS*. Im Einrichtungs-Accesspoint über HTTP.
 | POST | `/api/time/set` | `epoch` (UTC-Sekunden) → Uhr stellen |
 | POST | `/api/time/send` | Zeittelegramme sofort senden |
 | POST | `/api/time/storage` | `enabled=1\|0` → [Lagermodus](#lagermodus) der RTC; 409 ohne RTC |
-| POST | `/api/ota` | Multipart `firmware`, optional Header `X-SHA256` |
+| POST | `/api/ota` | Multipart `firmware`, optional Header `X-SHA256`; 422 ohne gültige Signatur, außer mit `X-Allow-Unsigned: 1` |
 | GET | `/api/update/check` | Manifest prüfen (asynchron) |
 | POST | `/api/update/install` | Online-Update installieren |
 | GET | `/api/update/status` | Fortschritt des Updates |
@@ -1944,25 +1972,43 @@ Das Dashboard berechnet den Hash beim Hochladen selbst. Der Browser stellt
 `crypto.subtle` dafür nur über HTTPS bereit. Im Einrichtungs-Accesspoint fehlt
 die Funktion, dort sind Uploads aber ohnehin gesperrt.
 
-### Was das leistet – und was nicht
+### Signatur
 
-Die Prüfsumme sichert gegen **Übertragungsfehler und abgeschnittene Uploads**.
-Sie ist **kein Schutz gegen einen Angreifer**: Wer die Firmware-Datei
-manipulieren kann, ändert die Prüfsumme gleich mit.
+Die Prüfsumme sichert gegen **Übertragungsfehler und abgeschnittene Uploads**,
+aber nicht gegen einen Angreifer: Wer die Datei austauschen kann, ändert die
+Prüfsumme gleich mit. Dagegen steht die Signatur, die
+[scripts/release.py](scripts/release.py) an jedes Image hängt (ECDSA über
+P-256 und SHA-256). Das Gerät prüft sie mit dem eingebauten öffentlichen
+Schlüssel, ebenfalls **vor** `Update.end()`.
 
-Echte Authentizität bietet nur eine Signatur. Zwei Wege:
+| Weg | Ohne oder mit falscher Signatur |
+|---|---|
+| Online-Update | wird abgelehnt |
+| Datei-Upload im Dashboard | wird erst nach einer Warnung installiert |
+| Datei-Upload über die REST-API | `422`, angenommen nur mit dem Header `X-Allow-Unsigned: 1` |
+| USB | keine Prüfung |
 
-* **ESP32 Secure Boot v2** (RSA-3072 oder ECDSA im Bootloader). Der stärkste
-  Schutz, aber über eFuses **unwiderruflich** aktiviert – ein Fehler beim
-  Einrichten macht das Gerät dauerhaft unbrauchbar.
-* **`UPDATE_SIGN`** in Arduinos `Update`-Klasse. Prüft eine angehängte
-  Signatur vor dem Aktivieren der Partition. Deutlich weniger invasiv, braucht
-  aber eine eigene Schlüsselverwaltung.
+Online gibt es keine Ausnahme, denn dort schaut niemand auf die Datei. Beim
+Upload bleibt sie möglich: für selbst gebaute Images und für den Fall, dass der
+Schlüssel verloren geht.
 
-Beides ist hier bewusst nicht umgesetzt: Das Interface ist für ein lokales
-KNX-Netz gedacht, und die schreibenden Endpunkte sind bereits Origin-geprüft
-und im AP-Modus gesperrt. Wer die Firmware über ein nicht vertrauenswürdiges
-Netz verteilt, sollte Secure Boot v2 vorsehen.
+```
+curl -k -H "X-Allow-Unsigned: 1" -F firmware=@.pio/build/esp32s3/firmware.bin \
+     https://sbip.local/api/ota
+```
+
+Der Anhang ist 96 Byte lang und steht hinter dem Image: `SBIPSIG1`, die Version
+und die Signatur über alles davor, siehe [src/fw_trailer.h](src/fw_trailer.h).
+Die Version ist mit signiert, weil das Manifest es nicht ist. Sonst ließe sich
+ein altes Release mit einer bekannten Lücke als neues anbieten. Online nimmt
+das Gerät nur, was nach seiner eigenen, signierten Angabe neuer ist.
+
+**Was offen bleibt:** Die Prüfung schützt den Weg der Firmware zum Gerät, nicht
+das Gerät selbst. Wer die USB-Buchse erreicht, kann beliebige Firmware
+aufspielen. Dagegen hilft nur **ESP32 Secure Boot v2**, das über eFuses
+**unwiderruflich** aktiviert wird; ein Fehler beim Einrichten macht das Gerät
+dauerhaft unbrauchbar. Hier ist es deshalb nicht umgesetzt. Auch die Firmware
+für das SB-Interface ist nicht signiert, dort bleibt es bei der Prüfsumme.
 
 ### Zwischen den beiden Slots wechseln
 
@@ -3413,6 +3459,7 @@ Bei `no_fat` und `error` versucht es die Firmware jede Minute erneut.
 | [src/web_server.cpp](src/web_server.cpp) | Dashboard und REST-API |
 | [src/ota_service.cpp](src/ota_service.cpp) | Firmware-Update, Rollback-Freigabe |
 | [src/fw_hash.cpp](src/fw_hash.cpp) | SHA-256 über den Firmware-Datenstrom |
+| [src/fw_signature.cpp](src/fw_signature.cpp) | Signatur einer Firmware prüfen |
 | [src/improv_service.cpp](src/improv_service.cpp) | Improv-Provisionierung |
 | [src/json_util.cpp](src/json_util.cpp) | JSON-Escaping und Mini-Parser |
 | [src/log_buffer.cpp](src/log_buffer.cpp) | Ringpuffer für das serielle Protokoll |
@@ -3652,13 +3699,14 @@ Der Schlüssel ergibt sich aus `UPDATE_CHIP_KEY` in
 eigenständig – ein Image für das falsche Ziel würde sonst heruntergeladen und
 erst beim Booten scheitern.
 
-Fehlt `sha256` oder ist es kein gültiger 64-stelliger Hex-Wert, wird das
-Update **abgelehnt**. Ein ungeprüfter Download wäre schlechter als keiner.
+Das fertige Manifest samt signiertem Image erzeugt
+[scripts/release.py](#release-bauen-und-signieren). Fehlt `sha256` oder ist es
+kein gültiger 64-stelliger Hex-Wert, wird das Update **abgelehnt**. Ein
+ungeprüfter Download wäre schlechter als keiner.
 
-Die Binärdateien werden relativ zum Manifest aufgelöst. Das Zertifikat wird
-**nicht** geprüft (`setInsecure()`) – die Integrität sichert die SHA-256-Summe
-aus dem Manifest. Zur Reichweite dieser Zusicherung siehe *Firmware-Update und
-Integrität*.
+Die Binärdateien werden relativ zum Manifest aufgelöst. Das Zertifikat des
+Servers wird **nicht** geprüft (`setInsecure()`). Dass die Firmware echt ist,
+sichert ihre [Signatur](#signatur): Ohne eine gültige wird nichts installiert.
 
 ### Firmware für das SB-Interface
 
