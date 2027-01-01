@@ -4,8 +4,8 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <Update.h>
 #include <esp_heap_caps.h>
-#include <esp32-hal-rmt.h>
 #include <soc/soc_caps.h>
 
 #include "ets_access.h"
@@ -45,6 +45,18 @@ static const uint16_t PWM_MAX  = (1 << PWM_BITS) - 1;
 static const uint32_t RMT_HZ     = 10000000;
 static const uint16_t BIT_PERIOD = 12; //!< 1.25 us in ticks
 
+/** All there is for one chain, less the symbol that ends a transmission. */
+static const uint16_t RMT_ROOM = SOC_RMT_TX_CANDIDATES_PER_GROUP * RMT_SYMBOLS_PER_CHANNEL_BLOCK - 1;
+
+/** Longest pause in one symbol, in ticks: two halves of 15 bit. */
+static const uint32_t RMT_PAUSE = 2 * 32767;
+
+/** How far bridge() looks ahead. */
+static const uint32_t BRIDGE_MS = 400;
+
+/** What the updater erases at a time. */
+static const size_t ERASE_BLOCK = 0x10000;
+
 /** Flash length and how far apart the flashes are. */
 static const uint32_t FLASH_PERIOD_MS = 2000;
 static const uint32_t FLASH_ON_MS     = 40;
@@ -75,18 +87,14 @@ static const uint8_t PALETTE[HW_COL_COUNT][3] = {
  * in by an interrupt while the frame goes out, and that interrupt has to wait
  * as long as the flash is being written. The LEDs from the third on would
  * then show what the first two were sent - just while they indicate a
- * firmware update. So a chain gets room for the whole frame, plus the symbol
- * that ends it.
+ * firmware update. So a chain gets all the blocks. What its frame does not
+ * need, bridge() fills with the frames to come.
  *
  * Only a chain on its own: the blocks are those of the other channels.
  */
-static bool beginRmt(int8_t pin, uint8_t length, bool alone)
+static bool beginRmt(int8_t pin, bool alone)
 {
-    uint16_t blocks = (length * 24 + 1 + RMT_SYMBOLS_PER_CHANNEL_BLOCK - 1) /
-                      RMT_SYMBOLS_PER_CHANNEL_BLOCK;
-
-    if (blocks > SOC_RMT_TX_CANDIDATES_PER_GROUP) blocks = SOC_RMT_TX_CANDIDATES_PER_GROUP;
-    if (!alone) blocks = 1;
+    uint16_t blocks = alone ? SOC_RMT_TX_CANDIDATES_PER_GROUP : 1;
 
     return rmtInit(pin, RMT_TX_MODE, (rmt_reserve_memsize_t)blocks, RMT_HZ);
 }
@@ -170,7 +178,7 @@ void StatusLed::begin()
         Chain& c = _chains[i];
 
         c.colours = (uint8_t*)calloc((size_t)c.length * 3, 1);
-        if (c.colours == nullptr || !beginRmt(c.pin, c.length, _chainCount == 1))
+        if (c.colours == nullptr || !beginRmt(c.pin, _chainCount == 1))
         {
             sysLog.printf("RGB chain on GPIO %d: setup failed\n", c.pin);
             free(c.colours);
@@ -217,6 +225,12 @@ void StatusLed::begin()
     }
 
     flush();
+
+    // It reports each sector it has written. The first one of the next block
+    // erases that, some 30 ms later.
+    Update.onProgress([](size_t written, size_t) {
+        if (written % ERASE_BLOCK == 0) statusLed.bridge();
+    });
 
     sysLog.printf("LEDs: %u configured, %u states, heartbeat %s\n",
                   (unsigned)_ledCount, (unsigned)hw.ledAssignCount,
@@ -302,43 +316,52 @@ bool StatusLed::patternOn(uint8_t pattern, uint32_t now)
  * further up hides everything below it for that LED. No implicit ranking
  * between "functions" - what the user sees is what they arranged.
  */
+const HwLedAssignment* StatusLed::assigned(uint8_t led) const
+{
+    const HwProfile& hw = hwConfig.active();
+
+    for (uint8_t j = 0; j < hw.ledAssignCount && j < HW_MAX_LED_ASSIGN; j++)
+    {
+        const HwLedAssignment& a = hw.ledAssign[j];
+
+        if (strncmp(a.target, hw.leds[led].name, HW_NAME_MAX + 1) == 0 &&
+            conditionHolds(a.condition))
+        {
+            return &a;
+        }
+    }
+    return nullptr;
+}
+
+void StatusLed::show(uint8_t led, const HwLedAssignment* what, uint32_t now)
+{
+    if (what != nullptr && what->colour < HW_COL_COUNT && patternOn(what->pattern, now))
+    {
+        const uint8_t* colour = PALETTE[what->colour];
+        paint((int8_t)led, colour[0], colour[1], colour[2]);
+    }
+    else
+    {
+        paint((int8_t)led, 0, 0, 0);
+    }
+}
+
 void StatusLed::loop()
 {
+    std::lock_guard<std::mutex> lock(_mutex);
+
+    if (_bridging)
+    {
+        if (!rmtTransmitCompleted(_chains[0].pin)) return;
+        _bridging = false;
+    }
+
     const HwProfile& hw  = hwConfig.active();
     uint32_t         now = millis();
 
     for (uint8_t i = 0; i < hw.ledCount && i < HW_MAX_LEDS; i++)
     {
-        bool painted = false;
-
-        for (uint8_t j = 0; j < hw.ledAssignCount && j < HW_MAX_LED_ASSIGN; j++)
-        {
-            const HwLedAssignment& a = hw.ledAssign[j];
-
-            if (strncmp(a.target, hw.leds[i].name, HW_NAME_MAX + 1) != 0 ||
-                !conditionHolds(a.condition))
-            {
-                continue;
-            }
-
-            if (patternOn(a.pattern, now) && a.colour < HW_COL_COUNT)
-            {
-                paint((int8_t)i, PALETTE[a.colour][0], PALETTE[a.colour][1],
-                      PALETTE[a.colour][2]);
-            }
-            else
-            {
-                paint((int8_t)i, 0, 0, 0);
-            }
-
-            painted = true;
-            break;
-        }
-
-        if (!painted)
-        {
-            paint((int8_t)i, 0, 0, 0);
-        }
+        show(i, assigned(i), now);
     }
 
     flush();
@@ -420,27 +443,9 @@ void StatusLed::flush()
     }
 }
 
-/*
- * One RMT transaction for the whole chain.
- *
- * Sending 24 bits per LED in separate transactions would paint the first LED
- * over and over, because the gap between two transactions is longer than the
- * reset time that tells the chain a new frame has started.
- */
-void StatusLed::writeChain(Chain& chain)
+/** The bits of a chain, as RMT symbols. @return how many */
+uint16_t StatusLed::encode(const Chain& chain, rmt_data_t* data)
 {
-    const uint16_t symbols = (uint16_t)chain.length * 24;
-
-    // Internal RAM on purpose: the RMT driver reads this from an interrupt,
-    // and PSRAM is unreachable whenever the flash cache is off.
-    rmt_data_t* data = (rmt_data_t*)heap_caps_malloc(
-        (size_t)symbols * sizeof(rmt_data_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-
-    if (data == nullptr)
-    {
-        return;
-    }
-
     // Both chips read green first. The difference is how long a bit stays
     // high; each family is happier with its own timing even though the
     // tolerances overlap.
@@ -463,7 +468,91 @@ void StatusLed::writeChain(Chain& chain)
             index++;
         }
     }
+    return index;
+}
 
+/*
+ * One RMT transaction for the whole chain.
+ *
+ * Sending 24 bits per LED in separate transactions would paint the first LED
+ * over and over, because the gap between two transactions is longer than the
+ * reset time that tells the chain a new frame has started.
+ */
+void StatusLed::writeChain(Chain& chain)
+{
+    const uint16_t symbols = (uint16_t)chain.length * 24;
+
+    // Internal RAM on purpose: the RMT driver reads this from an interrupt,
+    // and PSRAM is unreachable whenever the flash cache is off.
+    rmt_data_t* data = (rmt_data_t*)heap_caps_malloc(
+        (size_t)symbols * sizeof(rmt_data_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+
+    if (data == nullptr)
+    {
+        return;
+    }
+
+    encode(chain, data);
     rmtWrite(chain.pin, data, symbols, RMT_WAIT_FOR_EVER);
     free(data);
+}
+
+/*
+ * The frames to come, with the pauses between them, in one transaction.
+ *
+ * It has to fit into the memory of the RMT as a whole, for the reason given at
+ * beginRmt(). A single LED that blinks fast gets four changes in there, a
+ * chain of four just the next one. What does not fit is late, as all of it
+ * used to be. Plain LEDs have no such memory and are not covered.
+ */
+void StatusLed::bridge()
+{
+    static rmt_data_t ahead[RMT_ROOM];
+
+    std::lock_guard<std::mutex> lock(_mutex);
+
+    if (_bridging || _chainCount != 1 || _chains[0].colours == nullptr) return;
+
+    const HwProfile&       hw    = hwConfig.active();
+    Chain&                 chain = _chains[0];
+    const HwLedAssignment* what[HW_MAX_LEDS] = {nullptr};
+
+    for (uint8_t i = 0; i < hw.ledCount && i < HW_MAX_LEDS; i++) what[i] = assigned(i);
+
+    const uint32_t start = millis();
+    uint32_t       last  = start;
+    uint16_t       used  = 0;
+
+    for (uint32_t now = start + 1; now <= start + BRIDGE_MS; now++)
+    {
+        for (uint8_t i = 0; i < hw.ledCount && i < HW_MAX_LEDS; i++)
+        {
+            if (hw.leds[i].kind == HW_LED_RGB) show(i, what[i], now);
+        }
+        if (!chain.dirty) continue;
+
+        uint32_t pause   = (now - last) * (RMT_HZ / 1000);
+        uint16_t symbols = (uint16_t)((pause + RMT_PAUSE - 1) / RMT_PAUSE);
+
+        // Stays dirty, so the next loop() sends it.
+        if (used + symbols + chain.length * 24 > RMT_ROOM) break;
+
+        for (uint16_t i = 0; i < symbols; i++)
+        {
+            ahead[used].level0    = 0;
+            ahead[used].duration0 = pause / symbols / 2;
+            ahead[used].level1    = 0;
+            ahead[used].duration1 = pause / symbols / 2;
+            used++;
+        }
+        used += encode(chain, &ahead[used]);
+
+        chain.dirty = false;
+        last        = now;
+    }
+
+    if (used == 0) return;
+
+    _bridging = rmtWriteAsync(chain.pin, ahead, used);
+    if (!_bridging) chain.dirty = true;
 }
