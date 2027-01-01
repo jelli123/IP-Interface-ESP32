@@ -3,7 +3,8 @@
 
 The card that signs a release may also open somebody's disks. So the point is
 not only that the signature is right, but that nothing is ever sent that could
-change the card, and that the last attempt at the PIN is left alone.
+change the card, and that the last attempt at the PIN is left alone. Only the
+PIN itself can be changed, by the reader and with a command of its own.
 
 Needs openssl for a throw-away key, no card and no reader.
 """
@@ -38,6 +39,9 @@ def refused(call, *args):
     return False
 
 
+CARD = "8949017360000000000"
+
+
 class FakeReader:
     """A reader with a card that holds one key, in slot 2."""
 
@@ -47,9 +51,15 @@ class FakeReader:
         self.once = False           # one signature per PIN
         self.sent, self.pins = [], 0
         self.file, self.slot, self.open = 0, 0, False
+        self.idkey, self.can_change, self.changed = True, True, []
 
-    def pin_pad(self):
-        return 1
+    def pin_pad(self, feature=tcos_card.Reader.VERIFY_PIN_DIRECT):
+        return 1 if feature == tcos_card.Reader.VERIFY_PIN_DIRECT or self.can_change else None
+
+    def ask_new_pin(self, first):
+        self.changed.append(first)
+        self.tries = 3 if self.pin_right else self.tries - 1
+        return b"\x90\x00" if self.pin_right else bytes([0x63, 0xC0 | self.tries])
 
     def ask_pin(self):
         self.pins += 1
@@ -62,6 +72,10 @@ class FakeReader:
     def transmit(self, command):
         self.sent.append(command)
         head = command[:4].hex().upper()
+        if head == "00A4040C" and not self.idkey:
+            return b"\x6a\x82"
+        if head == "00B00000":
+            return b"\x5a\x0a" + bytes.fromhex(CARD + "F") + b"\x90\x00"
         if head == "00A4020C":
             self.file = int.from_bytes(command[5:7], "big")
             return b"\x90\x00" if self.file in (0x2F02, 0x4E04) else b"\x6a\x82"
@@ -71,6 +85,8 @@ class FakeReader:
             return b"\x53" + size + part + b"\x90\x00"
         if head == "00B30204":
             return b"\x53\x08" + self.exponent.to_bytes(8, "big") + b"\x90\x00"
+        if head == "00200000" and self.tries is None:
+            return b"\x69\x85"
         if head == "00200000":
             return bytes([0x63, 0xC0 | self.tries]) if self.tries else b"\x69\x83"
         if head == "002241B8":
@@ -153,6 +169,53 @@ def main():
     for name, command in changing.items():
         expect("does not send: " + name, refused(card._send, bytes.fromhex(command)))
     expect("none of these got through", not reader.sent)
+
+    def ready(tries=3, **settings):
+        reader = FakeReader(modulus, exponent, private)
+        reader.tries = tries
+        for name, value in settings.items():
+            setattr(reader, name, value)
+        return reader, tcos_card.Card(reader).set_pin
+
+    reader, set_pin = ready(tries=None)
+    set_pin(CARD)
+    expect("sets the first PIN of a new card", reader.changed == [True] and reader.tries == 3)
+    reader, set_pin = ready()
+    set_pin(CARD)
+    expect("asks for the old one otherwise", reader.changed == [False])
+    expect("sends no more than for reading",
+           all(command[:4] in tcos_card.COMMANDS for command in reader.sent))
+
+    reader, set_pin = ready(pin_right=False)
+    expect("stops after a wrong old PIN", refused(set_pin, CARD) and reader.changed == [False])
+    refused(set_pin, CARD)
+    expect("leaves the last attempt alone here too",
+           reader.tries == 1 and refused(set_pin, CARD) and len(reader.changed) == 2)
+    for name, settings in {
+        "of a locked card": {"tries": 0},
+        "of a card that is something else": {"idkey": False},
+        "with a reader that cannot do it": {"can_change": False},
+    }.items():
+        reader, set_pin = ready(**settings)
+        expect("no new PIN " + name, refused(set_pin, CARD) and not reader.changed)
+    reader, set_pin = ready()
+    expect("no new PIN of another card",
+           refused(set_pin, CARD.replace("8", "9")) and not reader.changed)
+
+    # Byte by byte, since no reader is around to complain: PC/SC part 10, 2.6.
+    asked = []
+    reader = tcos_card.Reader.__new__(tcos_card.Reader)
+    reader._control = lambda code, data: (
+        asked.append((code, data)) or bytes.fromhex("060442000DB2070442000DB3"))
+    reader.ask_new_pin(True)
+    reader.ask_new_pin(False)
+    expect("takes the feature for changing", [code for code, _ in asked[1::2]] == [0x42000DB3] * 2)
+    expect("the zeros of a new card are in the command",
+           asked[1][1].hex() == "7805820000" "0006" "0806" "0102" "02" "0709" "010202"
+                                "000000" "0b000000" "0024000006000000000000")
+    expect("the old PIN is not",
+           asked[3][1].hex() == "7805820000" "0000" "0806" "0302" "03" "0709" "000102"
+                                "000000" "04000000" "00240000")
 
     print("\n%s" % ("FAILED" if failures else "PASSED"))
     return 1 if failures else 0

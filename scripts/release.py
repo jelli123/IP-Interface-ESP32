@@ -10,6 +10,7 @@ Run by hand, not by PlatformIO:
     python scripts/release.py --keys         # wer darf signieren?
     python scripts/release.py --new-key      # Schluesseldatei mit Passwort anlegen
     python scripts/release.py --new-key --card
+    python scripts/release.py --card-pin     # PIN der Smartcard setzen oder aendern
     python scripts/release.py --revoke       # Schluessel sperren
 
     python scripts/gui.py                    # dasselbe im Browser
@@ -417,6 +418,17 @@ def card_info():
     return card_helper("info")
 
 
+def set_pin(card, confirm):
+    """The first PIN of a new card or another one, typed in at the reader."""
+    if card["tries"] is not None and not confirm(
+            "The PIN belongs to the whole card. If it opens anything else, a disk for example,\n"
+            "the new PIN counts there too. Its keys stay as they are.\n"
+            "Change the PIN of card %s?" % card["card"]):
+        raise Problem("the PIN stays as it is")
+    card_helper("pin", card["card"])
+    say("The PIN of card %s is set." % card["card"])
+
+
 class SmartCard:
     """Signs with a card, the PIN is typed in at its reader.
 
@@ -705,6 +717,10 @@ def new_key(args):
     if args.card:
         card = card_info()
         print("Card %s" % card["card"])
+        if card["tries"] is None:
+            if not ask_yes("This card is new and has no PIN yet. Set one now, at the card reader?"):
+                raise Problem("without a PIN the card does not sign")
+            set_pin(card, ask_yes)
         for number, pem in sorted(card["keys"].items()):
             holder = next((key.name for key in keys if key.pem == pem), "")
             print("  slot %s  %s  %s" % (number, fingerprint(pem)[:16], holder))
@@ -782,12 +798,17 @@ def main():
                     help="add a key, as a new key file or with --card from a smart card")
     ap.add_argument("--slot", type=int, choices=range(1, 7),
                     help="with --new-key --card: which key of the card. Asks if left out")
+    ap.add_argument("--card-pin", action="store_true",
+                    help="set or change the PIN of the smart card, at its reader")
     ap.add_argument("--revoke", metavar="NAME", nargs="?", const="",
                     help="revoke a key. Without a name: show them and ask")
     args = ap.parse_args()
 
     if args.new_key:
         new_key(args)
+        return
+    if args.card_pin:
+        set_pin(card_info(), ask_yes)
         return
     if args.revoke is not None:
         ask_revoke(args.revoke)

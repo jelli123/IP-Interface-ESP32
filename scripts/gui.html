@@ -89,9 +89,9 @@ align-items:center;justify-content:center;background:var(--line);font-size:12px}
     </div>
 
     <div class="card">
-      <h2>Neuer Schlüssel auf einer Smartcard</h2>
-      <p>Der Schlüssel bleibt auf der Karte, die PIN wird nur am Kartenleser eingegeben.
-      Auf die Karte wird nichts geschrieben.</p>
+      <h2>Smartcard</h2>
+      <p>Einen Schlüssel der Karte in die Liste übernehmen, ihre PIN setzen oder ändern. Der
+      Schlüssel bleibt auf der Karte, und die PIN wird nur am Kartenleser eingegeben.</p>
       <div class="two">
         <div><label for="cardName">Name</label>
           <input id="cardName" maxlength="24" placeholder="wer sie benutzt, und dass es eine Karte ist"></div>
@@ -99,6 +99,7 @@ align-items:center;justify-content:center;background:var(--line);font-size:12px}
       <div id="cardSlots"></div>
       <div class="actions">
         <button class="sec work" onclick="start('/api/card')">Karte lesen</button>
+        <button class="work" id="cardPin" onclick="start('/api/card/pin')" hidden></button>
         <button class="work" id="cardAdd" onclick="addCard()" hidden>Übernehmen</button>
       </div>
       <p><small>Eine Karte kommt mit Schlüsseln, die nur für ihre Inbetriebnahme gedacht
@@ -370,9 +371,13 @@ async function finished(view){
       Datei auf einen USB-Stick.</p>`);
     for(const id of ['keyPw', 'keyPw2', 'keyName', 'cardName']) $(id).value = '';
     $('cardSlots').innerHTML = '';
-    $('cardAdd').hidden = true;
+    $('cardPin').hidden = $('cardAdd').hidden = true;
   }
   if(r && r.slots) cardShow(r);
+  if(r && r.pin) html.push(`<p>${dot(true)}${r.pin === 'first'
+    ? 'Die PIN ist gesetzt. Sie gehört in den Passwortmanager: Nach drei falschen Eingaben ' +
+      'ist die Karte endgültig gesperrt, und ersetzen lässt sich die PIN ohne die alte nicht.'
+    : 'Ab jetzt gilt die neue PIN.'}</p>`);
   if(r && r.revoked) html.push(`<p>${dot(true)}„${esc(r.revoked)}“ ist gesperrt. Jetzt die
     Version erhöhen und ein Release veröffentlichen, signiert von ${esc(r.others.join(' oder '))}.
     Ein Gerät vertraut dem gesperrten Schlüssel, bis es dieses Release installiert hat.</p>`);
@@ -449,13 +454,21 @@ function revoke(i){
 }
 
 function cardShow(card){
-  $('cardSlots').innerHTML = `<p>Karte ${esc(card.card)}, ` +
-    (card.tries === null ? 'noch ohne PIN' : card.tries + ' PIN-Versuche übrig') + '</p>' +
-    card.slots.map(s => `<label class="chk"><input type="radio" name="slot" value="${s.slot}"
+  const isNew = card.tries === null, usable = card.tries > 1;
+  $('cardSlots').innerHTML = `<p>Karte ${esc(card.card)}: ` +
+    (isNew ? 'neu und noch ohne PIN. Die kommt zuerst.'
+      : usable ? card.tries + ' PIN-Versuche übrig'
+      : card.tries ? 'nur noch ein PIN-Versuch, und der wird hier nicht riskiert. Einmal richtig ' +
+        'eingegeben, wo die Karte sonst benutzt wird, sind es wieder drei.'
+      : 'Die PIN ist gesperrt, damit ist die Karte nicht mehr zu gebrauchen.') + '</p>' +
+    (usable ? card.slots : []).map(s => `<label class="chk"><input type="radio" name="slot" value="${s.slot}"
       ${s.name ? 'disabled' : ''}> Platz ${s.slot}
       <code>${s.fingerprint}</code> ${s.name ? 'schon in der Liste: ' + esc(s.name)
         : `<span class="dim">ab Werk${s.slot === '1' ? ', wenn kein eigener erzeugt wurde' : ''}</span>`}</label>`).join('');
-  $('cardAdd').hidden = !card.slots.some(s => !s.name);
+  $('cardPin').hidden = !isNew && !usable;
+  $('cardPin').textContent = isNew ? 'PIN setzen' : 'PIN ändern';
+  $('cardPin').classList.toggle('sec', !isNew);
+  $('cardAdd').hidden = !usable || !card.slots.some(s => !s.name);
 }
 
 function addCard(){

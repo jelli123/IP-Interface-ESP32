@@ -1184,7 +1184,7 @@ python scripts/gui.py
 
 | Bereich | Was dort geht |
 |---|---|
-| Schlüssel | anlegen, von einer Smartcard übernehmen, auflisten, sperren |
+| Schlüssel | anlegen, von einer Smartcard übernehmen, auflisten, sperren; PIN der Smartcard setzen und ändern |
 | Release | Version setzen, bauen, signieren |
 | Gerät vorbereiten | Firmware und Voreinstellungen [über USB aufspielen](#voreinstellungen-mitgeben) |
 
@@ -1227,6 +1227,7 @@ warnt es.
 | `release.py --keys` | zeigen, wer signieren darf |
 | `release.py --new-key` | Schlüsseldatei anlegen und eintragen |
 | `release.py --new-key --card` | Schlüssel einer Smartcard eintragen |
+| `release.py --card-pin` | PIN der Smartcard setzen oder ändern |
 | `release.py --revoke` | Schlüssel sperren; zeigt die Namen und fragt nach |
 
 Ergebnis in `release/`:
@@ -1296,12 +1297,24 @@ eingegeben, nicht am Rechner. Vorgesehen sind TeleSec-Karten mit
 IDKey-Anwendung (MyCard) in einem Leser mit Tastenfeld, unter Linux mit
 laufendem `pcscd`. Ein Leser ohne Tastenfeld wird abgelehnt.
 
-Zum Einrichten gehört eine **eigene Karte**, auf der die PIN gesetzt und mit der
-Software von TeleSec ein neuer Schlüssel erzeugt ist. Er landet auf Platz 1. Die
-Schlüssel, die eine Karte ab Werk mitbringt, sind für die Inbetriebnahme
-gedacht. `--new-key --card` zeigt alle Plätze, fragt, welcher es sein soll, und
-probiert ihn mit einer Signatur aus. Nach der PIN fragt ein Release erst, wenn
-der Build fertig ist.
+Zum Einrichten gehört eine **eigene Karte**:
+
+1. **PIN setzen**, in der [Werkstatt](#werkstatt-im-browser) oder mit
+   `--card-pin`. Eine neue Karte hat noch keine, und das wird beim Lesen
+   erkannt.
+2. **Schlüssel erzeugen**, mit der Software von TeleSec. Er landet auf Platz 1.
+   Die Schlüssel, die eine Karte ab Werk mitbringt, sind für die Inbetriebnahme
+   gedacht.
+3. **Schlüssel übernehmen**, ebenfalls in der Werkstatt oder mit
+   `--new-key --card`. Zur Auswahl stehen alle Plätze, und der gewählte wird mit
+   einer Signatur ausprobiert.
+
+Nach der PIN fragt ein Release erst, wenn der Build fertig ist.
+
+Eine PIN hat 6 bis 8 Ziffern. Ändern lässt sie sich auf demselben Weg, dann
+fragt der Leser zuerst nach der alten. Er muss das mit seinem Tastenfeld können
+(`FEATURE_MODIFY_PIN_DIRECT`), über die Tastatur des Rechners geht es
+absichtlich nicht.
 
 > Eine MyCard mit TCOS 3 kann nur RSA-2048. Das BSI empfiehlt für neue
 > Anwendungen mindestens 3000 Bit. Dafür lässt sich dieser Schlüssel nicht vom
@@ -1312,12 +1325,14 @@ geht das nicht kaputt. [scripts/tcos_card.py](scripts/tcos_card.py) ist darauf
 ausgelegt:
 
 * Es sendet nur Kommandos aus einer festen Liste. Sie lesen und rechnen, keines
-  davon legt auf der Karte etwas an, ändert oder löscht.
-* Den letzten PIN-Versuch rührt es nicht an. Nach drei falschen Eingaben ist
-  eine solche Karte endgültig gesperrt, mit allem, was sie sonst öffnet. Die
-  richtige PIN an anderer Stelle setzt den Zähler zurück.
+  davon legt auf der Karte etwas an, ändert oder löscht. Einzige Ausnahme ist
+  die PIN, und die nur, wenn jemand sie setzen oder ändern will.
+* Den letzten PIN-Versuch rührt es nicht an, auch nicht zum Ändern. Nach drei
+  falschen Eingaben ist eine solche Karte endgültig gesperrt, mit allem, was sie
+  sonst öffnet. Die richtige PIN an anderer Stelle setzt den Zähler zurück.
 
-Die PIN und ihr Zähler gelten aber für die ganze Karte, deshalb besser getrennt.
+Die PIN und ihr Zähler gelten aber für die ganze Karte: Eine geänderte PIN ist
+auch dort die neue, wo die Karte sonst benutzt wird. Deshalb besser getrennt.
 
 > Auf einer Karte, die schon etwas aufschließt, keine Schlüssel mit der Software
 > von TeleSec erzeugen. Sie sucht sich den Platz selbst aus und hat im Versuch

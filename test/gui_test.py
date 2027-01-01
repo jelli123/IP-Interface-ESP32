@@ -141,6 +141,7 @@ said |= set(spoken("device.py", ("Problem",)))
 said |= set(spoken("tcos_card.py", ("CardError",), "Card: "))
 import tcos_card  # noqa: E402
 said |= {"Card: " + text for text in tcos_card.Reader.ERRORS.values()}
+said |= set(spoken("tcos_card.py", ("print",)))     # what to do at the reader
 missing = [text for text in sorted(said) if gui.german(text) == text]
 check("for all %d texts" % len(said), len(said) > 50 and not missing)
 for text in missing:

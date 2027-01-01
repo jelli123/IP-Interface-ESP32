@@ -116,6 +116,14 @@ GERMAN = [(re.compile(pattern + r"\Z", re.S), text) for pattern, text in [
     (r"Card: wrong PIN - the card is locked now", r"Falsche PIN. Die Karte ist jetzt gesperrt."),
     (r"Card: wrong PIN, attempts left: (\d+)", r"Falsche PIN. Noch \1 Versuche."),
     (r"Card: the PIN was not accepted \((.+)\)", r"Die PIN wurde nicht angenommen (\1)."),
+    (r"Card: the two entries of the new PIN differ",
+     r"Die neue PIN war beim zweiten Mal eine andere. Es bleibt alles, wie es war."),
+    (r"Card: a PIN has 6 to 8 digits", r"Eine PIN hat 6 bis 8 Ziffern."),
+    (r"Card: this reader does not take the PIN that way",
+     r"Dieser Kartenleser nimmt die PIN auf diesem Weg nicht an."),
+    (r"Card: this reader cannot set a PIN with its pin pad",
+     r"Dieser Kartenleser kann mit seinem Tastenfeld keine PIN setzen."),
+    (r"Card: this is not the card from before", r"Im Leser steckt jetzt eine andere Karte."),
     (r"Card: the card does not sign with slot (\d) \((.+)\)",
      r"Die Karte signiert nicht mit Platz \1 (\2)."),
     (r"Card: this card does not hold the key", r"Der Schlüssel ist nicht auf dieser Karte."),
@@ -133,6 +141,18 @@ GERMAN = [(re.compile(pattern + r"\Z", re.S), text) for pattern, text in [
      r"Karte \1, Schlüssel „\2“. Die PIN kommt nach dem Bauen."),
     (r"\a?Enter the PIN at the card reader \(attempts left: (\d+), time: (\d+) s\)",
      r"Jetzt die PIN am Kartenleser eingeben. Noch \1 Versuche, \2 Sekunden Zeit."),
+    (r"\a?At the card reader: new PIN .*time: (\d+) s\)",
+     r"Jetzt am Kartenleser: neue PIN (6 bis 8 Ziffern), OK, dieselbe noch einmal, OK. "
+     r"\1 Sekunden Zeit."),
+    (r"\a?At the card reader: old PIN.*attempts left: (\d+), time: (\d+) s\)",
+     r"Jetzt am Kartenleser: alte PIN, OK, neue PIN (6 bis 8 Ziffern), OK, die neue noch "
+     r"einmal, OK. Noch \1 Versuche, \2 Sekunden Zeit."),
+    (r"The PIN belongs to the whole card\..* card (\d+)\?",
+     r"Die PIN gilt für die ganze Karte. Öffnet sie noch etwas anderes, etwa eine Festplatte, "
+     r"gilt die neue PIN auch dort. Die Schlüssel bleiben, wie sie sind.\n\n"
+     r"Die PIN der Karte \1 ändern?"),
+    (r"the PIN stays as it is", r"Die PIN bleibt, wie sie ist."),
+    (r"The PIN of card (\d+) is set\.", r"Die PIN der Karte \1 ist gesetzt."),
     (r"One signature as a test\.", r"Eine Signatur zur Probe."),
     (r"The signature of the card does not fit its key.*",
      r"Die Signatur der Karte passt nicht zu ihrem Schlüssel. Nichts hinzugefügt."),
@@ -315,14 +335,33 @@ def new_key(body):
     return Job("Schlüssel anlegen", task)
 
 
+def card_view(card):
+    names = {key.pem: key.name for key in release.read_keys()}
+    return {"card": card["card"], "tries": card["tries"], "slots": [
+        {"slot": slot, "fingerprint": release.fingerprint(pem)[:16], "name": names.get(pem)}
+        for slot, pem in sorted(card["keys"].items())]}
+
+
 def read_card(_):
+    return Job("Karte lesen", lambda job: card_view(release.card_info()))
+
+
+def set_card_pin(_):
     def task(job):
+        def now():
+            try:
+                return card_view(release.card_info())
+            except Problem:     # pulled out already, which changes nothing about the PIN
+                return {}
+
         card = release.card_info()
-        names = {key.pem: key.name for key in release.read_keys()}
-        return {"card": card["card"], "tries": card["tries"], "slots": [
-            {"slot": slot, "fingerprint": release.fingerprint(pem)[:16], "name": names.get(pem)}
-            for slot, pem in sorted(card["keys"].items())]}
-    return Job("Karte lesen", task)
+        try:
+            release.set_pin(card, job.ask)
+        except Problem:
+            job.result = now()  # a wrong PIN has cost an attempt
+            raise
+        return dict(now(), pin="first" if card["tries"] is None else "new")
+    return Job("PIN der Karte", task)
 
 
 def add_card(body):
@@ -396,8 +435,8 @@ def prepare(body):
 
 READ = {"/api/state": state, "/api/devices": devices}
 START = {"/api/key": new_key, "/api/card": read_card, "/api/card/key": add_card,
-         "/api/revoke": revoke, "/api/version": set_version, "/api/release": make_release,
-         "/api/prepare": prepare}
+         "/api/card/pin": set_card_pin, "/api/revoke": revoke, "/api/version": set_version,
+         "/api/release": make_release, "/api/prepare": prepare}
 
 
 # ---------------------------------------------------------------- the page

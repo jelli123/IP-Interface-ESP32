@@ -4,9 +4,11 @@ Called by release.py, needs Python alone and a running pcscd:
 
     python3 scripts/tcos_card.py info
     python3 scripts/tcos_card.py sign KEY SHA256 [SHA256 ...]
+    python3 scripts/tcos_card.py pin CARD
 
-KEY is the SHA-256 of the public key. Results go to stdout as JSON, everything
-meant for the eye to stderr.
+KEY is the SHA-256 of the public key. pin sets the first PIN of a new card, or
+changes the one it has; CARD is the number of the card that is meant. Results
+go to stdout as JSON, everything meant for the eye to stderr.
 
 The PIN is typed in at the card reader and never reaches the computer. A
 reader without a pin pad is not supported for that reason.
@@ -14,7 +16,8 @@ reader without a pin pad is not supported for that reason.
 The same card may have other duties, like unlocking a disk. Therefore:
 
   - Only the commands in COMMANDS are ever sent. They read and compute, none
-    of them creates, changes or deletes anything on the card.
+    of them creates, changes or deletes anything on the card. The one
+    exception is pin: it has the reader change the PIN, and nothing else.
   - The last attempt at the PIN is never used. After three wrong ones these
     cards are locked for good, and with them whatever else they open.
 
@@ -29,6 +32,8 @@ import json
 import sys
 
 PIN_TIMEOUT = 60        # seconds to type in the PIN
+NEW_PIN_TIMEOUT = 120   # the same for a new one, which is typed in twice
+NULL_PIN = bytes(6)     # what a new card has instead: not digits, but zeros
 SLOTS = range(1, 7)     # key files 4E03 to 4E08
 KEY_LENGTH = 256        # RSA-2048
 
@@ -62,7 +67,7 @@ class Reader:
     SCOPE_SYSTEM, SHARE_EXCLUSIVE, PROTOCOL_T1 = 2, 1, 2
     LEAVE_CARD, RESET_CARD = 0, 1
     GET_FEATURES = 0x42000000 + 3400
-    VERIFY_PIN_DIRECT = 0x06
+    VERIFY_PIN_DIRECT, MODIFY_PIN_DIRECT = 0x06, 0x07
 
     ERRORS = {
         0x8010001D: "pcscd is not running",
@@ -140,11 +145,11 @@ class Reader:
                    ctypes.byref(length))
         return answer.raw[:length.value]
 
-    def pin_pad(self):
+    def pin_pad(self, feature=VERIFY_PIN_DIRECT):
         """Code of the reader's own PIN entry, None if it has no pin pad."""
         features = self._control(self.GET_FEATURES, b"")
         for at in range(0, len(features) - 5, 6):
-            if features[at] == self.VERIFY_PIN_DIRECT:
+            if features[at] == feature:
                 return int.from_bytes(features[at + 2:at + 6], "big")
         return None
 
@@ -160,6 +165,37 @@ class Reader:
             4, 0, 0, 0,             # length of the command that follows
             0x00, 0x20, 0x00, 0x00, # VERIFY, global PIN
         ]))
+
+    def ask_new_pin(self, first):
+        """Have a new PIN typed in at the reader, twice, and the old one before.
+
+        first is for a card without a PIN. Its zeros cannot be typed in, so they
+        are in the command already and only the new PIN is asked for.
+
+        The reader puts the digits into the command and corrects its length.
+        The structure is the one of PC/SC part 10, filled in like OpenSC does
+        and the example that comes with the driver of the cyberJack.
+        """
+        command = bytes.fromhex("00240000")     # CHANGE REFERENCE DATA, global PIN
+        if first:
+            command += bytes([len(NULL_PIN)]) + NULL_PIN
+
+        return self._control(self.pin_pad(self.MODIFY_PIN_DIRECT), bytes([
+            NEW_PIN_TIMEOUT, 5,     # seconds until the first and the next key
+            0x82, 0x00, 0x00,       # ASCII digits, no padding
+            0,                      # where the old PIN goes
+            len(NULL_PIN) if first else 0,      # and the new one, 0: right behind
+            8, 6,                   # longest and shortest PIN
+            0x01 if first else 0x03,            # 1: the new PIN twice, 2: the old one before
+            0x02,                   # finished with OK
+            2 if first else 3,      # so many prompts, and which
+            0x07, 0x09,             # language
+            1 if first else 0,      # 0: PIN, 1: new PIN, 2: once more
+            2 if first else 1,
+            2,
+            0x00, 0x00, 0x00,
+            len(command), 0, 0, 0,
+        ]) + command)
 
 
 class Card:
@@ -245,28 +281,59 @@ class Card:
         found = ((slot, self.public_key(slot)) for slot in SLOTS)
         return {slot: key for slot, key in found if key}
 
-    def _login(self):
+    def _tries_to_spare(self):
+        """Like tries(), but refuses to go on with the last one."""
         tries = self.tries()
-        if tries is None:
-            raise CardError("this card has no PIN yet")
         if tries == 0:
             raise CardError("the PIN of this card is locked")
         if tries == 1:
             raise CardError("only one attempt at the PIN is left and not risked here. The right\n"
                             "PIN, given where the card is used otherwise, brings back all three.")
+        return tries
+
+    def _typed_in(self, answer, seconds):
+        """What came of an entry at the reader, in its words or the card's."""
+        status = int.from_bytes(answer[-2:], "big")
+        if status != 0x9000:
+            raise CardError({
+                0x6400: "no PIN within %d seconds" % seconds,
+                0x6401: "cancelled at the reader",
+                0x6402: "the two entries of the new PIN differ",
+                0x6403: "a PIN has 6 to 8 digits",
+                0x6983: "wrong PIN - the card is locked now",
+                0x6B80: "this reader does not take the PIN that way",
+            }.get(status, "wrong PIN, attempts left: %d" % (status & 0x0F)
+                  if status & 0xFFF0 == 0x63C0 else "the PIN was not accepted (%04X)" % status))
+
+    def _login(self):
+        tries = self._tries_to_spare()
+        if tries is None:
+            raise CardError("this card has no PIN yet")
         if self._reader.pin_pad() is None:
             raise CardError("this reader has no pin pad")
 
         print("\aEnter the PIN at the card reader (attempts left: %d, time: %d s)"
               % (tries, PIN_TIMEOUT), file=sys.stderr, flush=True)
-        status = int.from_bytes(self._reader.ask_pin()[-2:], "big")
-        if status != 0x9000:
-            raise CardError({
-                0x6400: "no PIN within %d seconds" % PIN_TIMEOUT,
-                0x6401: "cancelled at the reader",
-                0x6983: "wrong PIN - the card is locked now",
-            }.get(status, "wrong PIN, attempts left: %d" % (status & 0x0F)
-                  if status & 0xFFF0 == 0x63C0 else "the PIN was not accepted (%04X)" % status))
+        self._typed_in(self._reader.ask_pin(), PIN_TIMEOUT)
+
+    def set_pin(self, number):
+        """The first PIN of a new card, or another one. Changes nothing else."""
+        self._application()         # leave the PIN of a bank card alone
+        if self.number() != number:
+            raise CardError("this is not the card from before")
+        tries = self._tries_to_spare()
+        if self._reader.pin_pad(Reader.MODIFY_PIN_DIRECT) is None:
+            raise CardError("this reader cannot set a PIN with its pin pad")
+
+        if tries is None:
+            print("\aAt the card reader: new PIN (6 to 8 digits), OK, once more, OK (time: %d s)"
+                  % NEW_PIN_TIMEOUT, file=sys.stderr, flush=True)
+        else:
+            print("\aAt the card reader: old PIN, OK, new PIN (6 to 8 digits), OK, the new one "
+                  "once more, OK (attempts left: %d, time: %d s)"
+                  % (tries, NEW_PIN_TIMEOUT), file=sys.stderr, flush=True)
+        self._root()
+        self._typed_in(self._reader.ask_new_pin(tries is None), NEW_PIN_TIMEOUT)
 
     def _compute(self, slot, block, key):
         """Status word and signature of a padded block. Checked already."""
@@ -357,6 +424,9 @@ def main(args):
 
         def task(card):
             return sign(card, args[1], digests)
+    elif len(args) == 2 and args[0] == "pin":
+        def task(card):
+            return card.set_pin(args[1])
     else:
         sys.exit(__doc__)
 
