@@ -151,6 +151,31 @@ check("with the values in it",
       == "Einen Schlüssel „Anna“ gibt es schon. Auch ein gesperrter behält seinen Namen.")
 
 
+# ---------------------------------------------------------------- the card reader
+
+print("Card reader")
+prompts = sorted(text for text in spoken("tcos_card.py", ("print",)) if text.startswith("\a"))
+seen = []
+
+
+def at_the_reader(job):
+    for prompt in prompts:
+        job.say(prompt)
+        seen.append(job.view(0)["reader"])
+    job.say("The PIN is right.")
+    seen.append(job.view(0)["reader"])
+    job.say(prompts[0])
+    raise release.Problem("cancelled")
+
+
+job = gui.Job("card", at_the_reader)
+job._run()
+check("the page says what to type in", len(prompts) == 3
+      and all(text and "am Kartenleser" in text and "\a" not in text for text in seen[:3]))
+check("until it is done", seen[3] is None)
+check("or has failed", job.view(0)["reader"] is None and job.state == "failed")
+
+
 # ---------------------------------------------------------------- the server
 
 print("Page")

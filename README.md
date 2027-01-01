@@ -1302,14 +1302,18 @@ Zum Einrichten gehört eine **eigene Karte**:
 1. **PIN setzen**, in der [Werkstatt](#werkstatt-im-browser) oder mit
    `--card-pin`. Eine neue Karte hat noch keine, und das wird beim Lesen
    erkannt.
-2. **Schlüssel erzeugen**, mit der Software von TeleSec. Er landet auf Platz 1.
-   Die Schlüssel, die eine Karte ab Werk mitbringt, sind für die Inbetriebnahme
-   gedacht.
-3. **Schlüssel übernehmen**, ebenfalls in der Werkstatt oder mit
-   `--new-key --card`. Zur Auswahl stehen alle Plätze, und der gewählte wird mit
-   einer Signatur ausprobiert.
+2. **Schlüssel übernehmen**, ebenfalls in der Werkstatt oder mit
+   `--new-key --card`. Zur Auswahl stehen alle sechs Plätze, und der gewählte
+   wird mit einer Signatur ausprobiert.
 
 Nach der PIN fragt ein Release erst, wenn der Build fertig ist.
+
+**Die Schlüssel stammen vom Hersteller.** Jede Karte hat ihre eigenen, und
+auslesen lassen sie sich nicht. Selbst welche erzeugen geht auf einer MyCard mit
+TCOS 3 nicht, auch nicht mit der Software von TeleSec: Die Karte gibt ihre
+Schlüssel nur zum Rechnen frei, und was die Software als neu erzeugt meldet, ist
+der vorhandene von Platz 1. Es bleibt also das Vertrauen, dass der Hersteller
+keine Kopie behalten hat. Ohne das geht es mit einer Schlüsseldatei.
 
 Eine PIN hat 6 bis 8 Ziffern. Ändern lässt sie sich auf demselben Weg, dann
 fragt der Leser zuerst nach der alten. Er muss das mit seinem Tastenfeld können
@@ -1333,10 +1337,6 @@ ausgelegt:
 
 Die PIN und ihr Zähler gelten aber für die ganze Karte: Eine geänderte PIN ist
 auch dort die neue, wo die Karte sonst benutzt wird. Deshalb besser getrennt.
-
-> Auf einer Karte, die schon etwas aufschließt, keine Schlüssel mit der Software
-> von TeleSec erzeugen. Sie sucht sich den Platz selbst aus und hat im Versuch
-> den belegten Platz 1 überschrieben.
 
 #### Das Manifest
 

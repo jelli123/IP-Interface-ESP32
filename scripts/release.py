@@ -727,8 +727,8 @@ def new_key(args):
 
         slot = args.slot
         if slot is None:
-            print("\nA card comes with keys that are meant for putting it into service. Better\n"
-                  "take one that was made on this card. TeleSec's software puts it into slot 1.")
+            print("\nThese keys were put there by the manufacturer, and the card makes no others.\n"
+                  "Any of them will do, the one in slot 2 for example.")
             slot = input("Slot: ").strip()
         pem = card_key(card, slot, ask_yes)
         check_new(pem, keys)

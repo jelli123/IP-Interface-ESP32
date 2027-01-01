@@ -152,6 +152,7 @@ GERMAN = [(re.compile(pattern + r"\Z", re.S), text) for pattern, text in [
      r"gilt die neue PIN auch dort. Die Schlüssel bleiben, wie sie sind.\n\n"
      r"Die PIN der Karte \1 ändern?"),
     (r"the PIN stays as it is", r"Die PIN bleibt, wie sie ist."),
+    (r"The PIN is right\.", r"Die PIN stimmt."),
     (r"The PIN of card (\d+) is set\.", r"Die PIN der Karte \1 ist gesetzt."),
     (r"One signature as a test\.", r"Eine Signatur zur Probe."),
     (r"The signature of the card does not fit its key.*",
@@ -233,6 +234,7 @@ class Job:
         self.title, self.state = title, "running"
         self.lines, self.error, self.result = [], "", None
         self.question = None
+        self.reader = None      # what to type in at the card reader right now
         self._answered, self._answer = threading.Event(), False
         self._task = task
 
@@ -249,10 +251,13 @@ class Job:
                 self.result = {"built": True}
         except Exception as error:      # so that the page does not wait forever
             self.error, self.state = "%s: %s" % (type(error).__name__, error), "failed"
+        self.reader = None
 
     def say(self, text=""):
-        for line in german(str(text)).split("\n"):
-            self.lines.append(line.replace("\a", ""))
+        lines = german(str(text)).replace("\a", "")
+        # The bell calls somebody to the card reader. The next line says that it is done.
+        self.reader = lines if str(text).startswith("\a") else None
+        self.lines += lines.split("\n")
 
     def ask(self, text):
         """Wait until somebody has answered on the page."""
@@ -279,7 +284,7 @@ class Job:
 
     def view(self, first):
         return {"title": self.title, "state": self.state, "error": self.error,
-                "question": self.question, "result": self.result,
+                "question": self.question, "reader": self.reader, "result": self.result,
                 "lines": self.lines[first:], "next": len(self.lines)}
 
 

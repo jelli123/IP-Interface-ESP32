@@ -45,6 +45,9 @@ align-items:center;justify-content:center;background:var(--line);font-size:12px}
 #jobError{color:var(--err);white-space:pre-wrap}
 #jobAsk{border:1px solid var(--warn);border-radius:8px;padding:12px;margin:10px 0}
 #jobAsk p{white-space:pre-wrap;margin-top:0}
+#jobReader{border:2px solid var(--warn);border-radius:8px;padding:12px;margin:10px 0}
+#jobReader b{color:var(--warn)}
+#jobReader p{font-size:16px;margin-bottom:0}
 /* Im Gerät löschen kann diese Seite nichts. */
 #hwDlg button[onclick="hwReset()"]{display:none}
 #hwDlg .actions button:first-child{min-width:110px}
@@ -70,6 +73,10 @@ align-items:center;justify-content:center;background:var(--line);font-size:12px}
       <p id="jobQuestion"></p>
       <button onclick="answer(true)">Weiter</button>
       <button class="sec" onclick="answer(false)">Abbrechen</button>
+    </div>
+    <div id="jobReader" role="alert" hidden>
+      <b>Der Kartenleser wartet</b>
+      <p id="jobReaderText"></p>
     </div>
     <p id="jobError"></p>
     <div id="jobResult"></div>
@@ -102,9 +109,9 @@ align-items:center;justify-content:center;background:var(--line);font-size:12px}
         <button class="work" id="cardPin" onclick="start('/api/card/pin')" hidden></button>
         <button class="work" id="cardAdd" onclick="addCard()" hidden>Übernehmen</button>
       </div>
-      <p><small>Eine Karte kommt mit Schlüsseln, die nur für ihre Inbetriebnahme gedacht
-      sind. Besser ist einer, der auf ihr selbst erzeugt wurde: Er ersetzt den auf Platz 1.
-      Eine Karte, die schon etwas anderes öffnet, bleibt dafür außen vor.</small></p>
+      <p><small>Die Schlüssel einer Karte stammen vom Hersteller, eigene lassen sich auf ihr
+      nicht erzeugen. Zum Signieren taugt jeder davon. Eine Karte, die schon etwas anderes
+      öffnet, bleibt dafür besser außen vor.</small></p>
     </div>
 
     <div class="card">
@@ -307,7 +314,7 @@ function failed(message){
   $('jobTitle').textContent = 'Nicht möglich';
   $('jobError').textContent = message;
   $('jobResult').innerHTML = '';
-  $('jobLog').hidden = $('jobAsk').hidden = true;
+  $('jobLog').hidden = $('jobAsk').hidden = $('jobReader').hidden = true;
   $('job').scrollIntoView({block: 'nearest'});
 }
 
@@ -332,12 +339,16 @@ async function follow(){
 
 function jobShow(view){
   const running = view.state === 'running';
+  // Wer weiter unten auf der Seite ist, sähe sonst nicht, dass etwas zu tun ist.
+  const call = view.question && $('jobAsk').hidden || view.reader && $('jobReader').hidden;
   $('job').hidden = false;
   $('job').className = 'card ' + view.state;
   $('jobTitle').textContent = view.title + (running ? ' …' : '');
   $('jobError').textContent = view.error;
   $('jobAsk').hidden = !view.question;
   $('jobQuestion').textContent = view.question || '';
+  $('jobReader').hidden = !view.reader;
+  $('jobReaderText').textContent = view.reader || '';
   if(running) $('jobResult').innerHTML = '';
 
   const box = $('jobLines');
@@ -346,6 +357,7 @@ function jobShow(view){
   $('jobLog').hidden = !box.textContent;
   if(running) $('jobLog').open = true;
   if(atEnd) box.scrollTop = box.scrollHeight;
+  if(call) $('job').scrollIntoView();
   working(running);
 }
 
@@ -373,7 +385,10 @@ async function finished(view){
     $('cardSlots').innerHTML = '';
     $('cardPin').hidden = $('cardAdd').hidden = true;
   }
-  if(r && r.slots) cardShow(r);
+  if(r && r.slots){
+    const text = cardShow(r);
+    if(view.state === 'done' && !r.pin) html.push(`<p>${text}</p>`);
+  }
   if(r && r.pin) html.push(`<p>${dot(true)}${r.pin === 'first'
     ? 'Die PIN ist gesetzt. Sie gehört in den Passwortmanager: Nach drei falschen Eingaben ' +
       'ist die Karte endgültig gesperrt, und ersetzen lässt sich die PIN ohne die alte nicht.'
@@ -453,22 +468,29 @@ function revoke(i){
              'freigeben, auch sein Name bleibt vergeben.')) start('/api/revoke', {name});
 }
 
+/** Zeigt die Karte und gibt zurück, wie es mit ihr weitergeht. */
 function cardShow(card){
   const isNew = card.tries === null, usable = card.tries > 1;
-  $('cardSlots').innerHTML = `<p>Karte ${esc(card.card)}: ` +
-    (isNew ? 'neu und noch ohne PIN. Die kommt zuerst.'
-      : usable ? card.tries + ' PIN-Versuche übrig'
+  const free = usable ? card.slots.filter(s => !s.name) : [];
+  // Platz 1 ist der, den andere Software zuerst nimmt.
+  const choice = free.find(s => s.slot !== '1') || free[0];
+  const text = `${dot(isNew || usable)}Karte ${esc(card.card)}: ` +
+    (isNew ? 'neu und noch ohne PIN.'
+      : usable ? card.tries + ' PIN-Versuche übrig.'
       : card.tries ? 'nur noch ein PIN-Versuch, und der wird hier nicht riskiert. Einmal richtig ' +
         'eingegeben, wo die Karte sonst benutzt wird, sind es wieder drei.'
-      : 'Die PIN ist gesperrt, damit ist die Karte nicht mehr zu gebrauchen.') + '</p>' +
+      : 'Die PIN ist gesperrt, damit ist die Karte nicht mehr zu gebrauchen.');
+  $('cardSlots').innerHTML = `<p>${text}</p>` +
     (usable ? card.slots : []).map(s => `<label class="chk"><input type="radio" name="slot" value="${s.slot}"
-      ${s.name ? 'disabled' : ''}> Platz ${s.slot}
-      <code>${s.fingerprint}</code> ${s.name ? 'schon in der Liste: ' + esc(s.name)
-        : `<span class="dim">ab Werk${s.slot === '1' ? ', wenn kein eigener erzeugt wurde' : ''}</span>`}</label>`).join('');
+      ${s.name ? 'disabled' : s === choice ? 'checked' : ''}> Platz ${s.slot}
+      <code>${s.fingerprint}</code> ${s.name ? 'schon in der Liste: ' + esc(s.name) : ''}</label>`).join('');
   $('cardPin').hidden = !isNew && !usable;
   $('cardPin').textContent = isNew ? 'PIN setzen' : 'PIN ändern';
   $('cardPin').classList.toggle('sec', !isNew);
-  $('cardAdd').hidden = !usable || !card.slots.some(s => !s.name);
+  $('cardAdd').hidden = !free.length;
+  return text + (isNew ? ' Weiter mit „PIN setzen“, eingegeben wird sie dann am Kartenleser.'
+    : free.length ? ' Zum Lesen braucht es keine PIN. Der Kartenleser fragt erst danach, wenn ein ' +
+      'Schlüssel übernommen wird.' : '');
 }
 
 function addCard(){

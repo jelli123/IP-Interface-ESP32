@@ -316,6 +316,7 @@ class Card:
         print("\aEnter the PIN at the card reader (attempts left: %d, time: %d s)"
               % (tries, PIN_TIMEOUT), file=sys.stderr, flush=True)
         self._typed_in(self._reader.ask_pin(), PIN_TIMEOUT)
+        print("The PIN is right.", file=sys.stderr, flush=True)
 
     def set_pin(self, number):
         """The first PIN of a new card, or another one. Changes nothing else."""
