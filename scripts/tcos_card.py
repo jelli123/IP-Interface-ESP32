@@ -172,13 +172,14 @@ class Reader:
         first is for a card without a PIN. Its zeros cannot be typed in, so they
         are in the command already and only the new PIN is asked for.
 
-        The reader puts the digits into the command and corrects its length.
-        The structure is the one of PC/SC part 10, filled in like OpenSC does
-        and the example that comes with the driver of the cyberJack.
+        The reader puts the digits into the command. The structure is the one of
+        PC/SC part 10, filled in the way the driver of the cyberJack does it.
         """
         command = bytes.fromhex("00240000")     # CHANGE REFERENCE DATA, global PIN
         if first:
-            command += bytes([len(NULL_PIN)]) + NULL_PIN
+            # Length 0 has the reader work it out. Any other goes to the card as
+            # it is, which answers 6A87 then.
+            command += b"\0" + NULL_PIN
 
         return self._control(self.pin_pad(self.MODIFY_PIN_DIRECT), bytes([
             NEW_PIN_TIMEOUT, 5,     # seconds until the first and the next key

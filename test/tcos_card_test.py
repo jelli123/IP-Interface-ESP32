@@ -212,7 +212,7 @@ def main():
     expect("takes the feature for changing", [code for code, _ in asked[1::2]] == [0x42000DB3] * 2)
     expect("the zeros of a new card are in the command",
            asked[1][1].hex() == "7805820000" "0006" "0806" "0102" "02" "0709" "010202"
-                                "000000" "0b000000" "0024000006000000000000")
+                                "000000" "0b000000" "0024000000" "000000000000")
     expect("the old PIN is not",
            asked[3][1].hex() == "7805820000" "0000" "0806" "0302" "03" "0709" "000102"
                                 "000000" "04000000" "00240000")
