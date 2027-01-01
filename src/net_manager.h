@@ -75,6 +75,9 @@ public:
     /** Erase the stored credentials and reboot into the access point. */
     void forgetCredentials();
 
+    /** @return false if the name is empty or too long, or nothing was stored. */
+    bool storeCredentials(const String& ssid, const String& password);
+
     /** Store new credentials and schedule a reboot. */
     void applyCredentials(const String& ssid, const String& password);
 

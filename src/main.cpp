@@ -28,6 +28,7 @@
 #include "net_guard.h"
 #include "net_manager.h"
 #include "ota_service.h"
+#include "preset.h"
 #include "sd_card.h"
 #include "status_led.h"
 #include "time_service.h"
@@ -110,6 +111,10 @@ void setup()
      * within the two seconds ESP Web Tools waits for.
      */
     hwConfig.begin();
+
+    // What was written along with the firmware to prepare this device. Most
+    // of what follows reads its settings from NVS, which is where this goes.
+    presetApply();
 
     // The ring was allocated before the profile could be read, so the size
     // from it only takes effect now. Does nothing without PSRAM.

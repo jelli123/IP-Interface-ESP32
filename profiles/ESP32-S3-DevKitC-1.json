@@ -1,0 +1,102 @@
+{
+  "knx_uart": 1,
+  "knx_rx": 18,
+  "knx_tx": 17,
+  "lpc_reset": 4,
+  "lpc_isp": 5,
+  "lpc_invert": false,
+  "lpc_ready": 6,
+  "buttons": [
+    {
+      "name": "prog",
+      "pin": 0,
+      "trigger": 0
+    },
+    {
+      "name": "setup",
+      "pin": 0,
+      "trigger": 1
+    }
+  ],
+  "leds": [
+    {
+      "name": "rgb",
+      "pin": 48,
+      "kind": 1,
+      "active_low": false,
+      "rgb_type": 1,
+      "rgb_index": 0
+    }
+  ],
+  "button_assign": [
+    {
+      "target": "prog",
+      "function": 0
+    },
+    {
+      "target": "setup",
+      "function": 2
+    }
+  ],
+  "led_assign": [
+    {
+      "target": "rgb",
+      "condition": 11,
+      "colour": 5,
+      "pattern": 2
+    },
+    {
+      "target": "rgb",
+      "condition": 0,
+      "colour": 0,
+      "pattern": 1
+    },
+    {
+      "target": "rgb",
+      "condition": 1,
+      "colour": 2,
+      "pattern": 3
+    },
+    {
+      "target": "rgb",
+      "condition": 2,
+      "colour": 3,
+      "pattern": 2
+    },
+    {
+      "target": "rgb",
+      "condition": 3,
+      "colour": 1,
+      "pattern": 0
+    },
+    {
+      "target": "rgb",
+      "condition": 5,
+      "colour": 6,
+      "pattern": 4
+    }
+  ],
+  "i2c_enabled": true,
+  "i2c_sda": 8,
+  "i2c_scl": 9,
+  "rtc_charge_ohms": 0,
+  "fram_fitted": false,
+  "eth_enabled": true,
+  "eth_sck": 12,
+  "eth_miso": 13,
+  "eth_mosi": 11,
+  "eth_cs": 10,
+  "eth_irq": -1,
+  "eth_rst": -1,
+  "eth_spi_mhz": 20,
+  "sd_enabled": false,
+  "sd_sck": 48,
+  "sd_miso": 15,
+  "sd_mosi": 47,
+  "sd_cs": 16,
+  "sd_spi_mhz": 20,
+  "update_url": "",
+  "lpc_url": "",
+  "log_kib": 512,
+  "monitor_kib": 384
+}

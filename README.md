@@ -21,7 +21,7 @@ NCN5130-Transceiver; hier sitzt stattdessen ein Selfbus-Interface am UART.
 | KNXnet/IP Routing | Multicast, Auto-Discovery in Home Assistant |
 | KNXnet/IP Tunneling | 10 gleichzeitige Verbindungen (ETS, HA, Node-RED …) |
 | **KNX-Zeitserver** | DPT 19.001 / 10.001 / 11.001, NTP + optionaler RV-3028-C7 || **Ethernet (optional)** | W5500 über SPI, beim Start automatisch erkannt || Web-Dashboard | Status, Buslast, Telegrammzähler, Systeminfo |
-| WLAN-Einrichtung | Captive Portal (offener AP) **oder** Improv über USB |
+| WLAN-Einrichtung | Captive Portal (offener AP), Improv über USB **oder** schon beim Flashen mitgegeben |
 | Programmiermodus | per Klick im Dashboard, kein Tastendruck am Gerät nötig |
 | **ETS-Zugriff** | pro Weg sperrbar (TP, Tunnel, Routing), Freigabe auf Zeit per Taster |
 | **KNX Secure** | KNXnet/IP Secure (Tunnel, Device Management, Routing) und Data Secure für das Management, siehe [unten](#knx-secure) |
@@ -1174,9 +1174,32 @@ Zahl der Commits bis zu diesem Stand plus 1000: Derselbe Commit hat immer
 dieselbe. Ein `+` hinter dem Hash heißt, dass nicht eingecheckte Änderungen
 darin stecken. Ohne Git oder in einem flachen Klon (`--depth`) ist sie 0.
 
+### Werkstatt im Browser
+
+```bash
+python scripts/gui.py
+```
+
+öffnet eine Seite für alles, was vor dem laufenden Gerät passiert:
+
+| Bereich | Was dort geht |
+|---|---|
+| Schlüssel | anlegen, von einer Smartcard übernehmen, auflisten, sperren |
+| Release | Version setzen, bauen, signieren |
+| Gerät vorbereiten | Firmware und Voreinstellungen [über USB aufspielen](#voreinstellungen-mitgeben) |
+
+Erreichbar ist die Seite nur von diesem Rechner und nur mit der Adresse, die im
+Terminal steht. Eingecheckt oder veröffentlicht wird von dort nichts, die Seite
+zeigt die Git-Befehle zum Kopieren. Die Arbeit machen dieselben Skripte wie im
+Terminal, beides lässt sich also mischen.
+
+[scripts/gui.py](scripts/gui.py) braucht nur, was PlatformIO mitbringt. In einem
+VS Code aus Flathub gehört der Aufruf in dessen Terminal.
+
 ### Release bauen und signieren
 
-Ein Release ist ein Befehl:
+Ein Release ist ein Befehl, oder ein Knopf in der
+[Werkstatt](#werkstatt-im-browser):
 
 ```bash
 python scripts/release.py
@@ -1330,6 +1353,7 @@ dieselbe Tabelle, der Rest bleibt frei.
 | `coredump` | `0x3F8000` | 32 KiB | Speicherabbild nach einem Absturz |
 | `app1` | `0x400000` | 3968 KiB | Firmware, zweiter Slot |
 | `certs` | `0x7E0000` | 64 KiB | Zertifikat und Schlüssel für HTTPS |
+| `preset` | `0x7FC000` | 16 KiB | [Voreinstellungen](#voreinstellungen-mitgeben) für den ersten Start, danach leer |
 
 Zwei vollständige Slots sind Absicht: Nur mit ihnen gibt es ein Update über das
 Netz und den Rollback, der ein fehlerhaftes Update abfängt.
@@ -1396,6 +1420,35 @@ Bleibt der Chip stumm (`Failed to connect`), BOOT-Taste gedrückt halten,
 EN/RST kurz drücken, BOOT loslassen. Am nativen USB-Anschluss meldet sich das
 Board nach dem Flashen mit einer neuen Port-Nummer.
 
+### Voreinstellungen mitgeben
+
+Die [Werkstatt](#werkstatt-im-browser) schreibt auf Wunsch gleich mit, was sonst
+erst am laufenden Gerät einzustellen ist: Hardware-Profil, Gerätename, WLAN,
+Zugang zum Dashboard, Update-Adresse, Helligkeit und Herzschlag der LEDs. Das
+Gerät ist dann nach dem ersten Start fertig im Netz, ohne offenen Access Point.
+
+* Alles ist freiwillig. Was leer bleibt, behält auf dem Gerät seinen Wert. Auch
+  ETS-Programmierung, Zertifikat und FDSK bleiben.
+* **Nur Voreinstellungen** ändert ein Gerät, das diese Firmware schon hat, ohne
+  sie neu zu schreiben. So kommt auch ein Gerät wieder ins Netz, dessen WLAN es
+  nicht mehr gibt.
+* Das Gerät prüft alles wie eine Eingabe im Dashboard. Die Seite zeigt, was es
+  übernommen und was es mit welcher Begründung abgelehnt hat. Diese Rückmeldung
+  kommt über den eigenen USB-Anschluss des ESP32-S3, an einem UART-Wandler
+  bleibt sie aus.
+* Ein Passwort für das Dashboard nimmt es nur an, wenn ein Taster die
+  Werkeinstellungen auslöst, siehe
+  [Ohne Rückweg kein Passwort](#ohne-rückweg-kein-passwort).
+
+Die Voreinstellungen liegen in einer eigenen Partition und nie im Image. Das
+Gerät löscht sie, bevor es sie übernimmt. In `~/.config/sbip/device.json` merkt
+sich die Seite das zuletzt Eingetragene, ohne die Passwörter.
+
+Das Hardware-Profil bearbeitet derselbe Dialog wie im Dashboard. Als Ausgangspunkt
+dient eine Vorlage oder eine Datei, die das Dashboard gespeichert hat. Vorlagen
+sind die Dateien in [profiles/](profiles/): Wer dort ein gespeichertes Profil
+ablegt, hat es in der Auswahl.
+
 ### Manuell mit esptool
 
 Nötig etwa zum Flashen ohne Toolchain oder für vorgefertigte Images. Es sind
@@ -1443,7 +1496,8 @@ Bootloader-Rollback fängt ein defektes Image auf. Siehe
 ## Inbetriebnahme
 
 1. Flashen, ESP32 mit Strom versorgen.
-2. Ohne gespeicherte Zugangsdaten öffnet das Gerät sofort einen **offenen
+2. Ohne gespeicherte oder [mitgegebene](#voreinstellungen-mitgeben) Zugangsdaten
+   öffnet das Gerät sofort einen **offenen
    Access Point** `SB-IP AP xxxx`. Verbinden → Captive Portal erscheint
    (sonst `http://192.168.4.1`).
 3. Netzwerk auswählen, Passwort eingeben, verbinden. Das Gerät startet neu.

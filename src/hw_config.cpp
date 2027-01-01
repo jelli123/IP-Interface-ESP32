@@ -971,6 +971,9 @@ void HwConfig::begin()
     }
     sysLog.printf("NVS init: %s\n", err == ESP_OK ? "OK" : "FAILED");
 
+    // What is stored now is what becomes active here.
+    _rebootPending = false;
+
     HwProfile d = defaults();
     load();
 

@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Selfbus KNX/IP Werkstatt</title>
+<style>
+/*{{STYLE}}*/
+/* Ab hier, was das Dashboard nicht hat. */
+main{display:block;max-width:900px;margin:0 auto}
+#job,section>.card{margin-bottom:16px}
+nav{display:flex;gap:4px;padding:0 20px;border-bottom:1px solid var(--line)}
+nav button{background:none;color:var(--dim);border-radius:0;padding:12px 14px;
+border-bottom:2px solid transparent;font-size:14px}
+nav button[aria-selected=true]{color:var(--fg);border-color:var(--acc)}
+.card label{display:block;margin-top:10px;font-size:12px;color:var(--dim)}
+.card label.chk{display:flex;font-size:13px;color:var(--fg);margin:10px 0}
+.card input,.card select{margin:3px 0 0}
+.card input[type=checkbox],.card input[type=radio]{width:auto;margin:0;flex:0 0 auto;
+accent-color:var(--acc)}
+.card p{margin:8px 0}
+.two{display:grid;gap:0 16px;grid-template-columns:repeat(auto-fit,minmax(330px,1fr))}
+table.list{width:100%;border-collapse:collapse}
+table.list th{text-align:left;font-size:11px;letter-spacing:.4px;text-transform:uppercase;
+color:var(--dim);padding:4px 8px 6px 0;border-bottom:1px solid var(--line)}
+table.list td{padding:7px 8px 7px 0;border-bottom:1px solid rgba(255,255,255,.04)}
+table.list td:last-child{text-align:right}
+table.list td.empty{text-align:left}
+table.list button{padding:5px 11px;font-size:12px}
+code,pre{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:10px;
+margin:6px 0;white-space:pre-wrap;word-break:break-word}
+.cmd{position:relative}
+.cmd pre{padding-right:90px}
+.cmd button{position:absolute;right:7px;top:7px;padding:3px 10px;font-size:11px}
+.pw{display:flex;gap:6px}
+.pw button{flex:0 0 auto;margin-top:3px;padding:0 12px}
+.step{display:flex;align-items:center;gap:9px}
+.step b{display:inline-flex;width:22px;height:22px;border-radius:50%;flex:0 0 auto;
+align-items:center;justify-content:center;background:var(--line);font-size:12px}
+.step.done b{background:var(--ok);color:var(--bg)}
+#job{border-color:var(--acc)}
+#job.done{border-color:var(--ok)} #job.failed{border-color:var(--err)}
+#jobLines{max-height:260px;overflow:auto}
+#jobError{color:var(--err);white-space:pre-wrap}
+#jobAsk{border:1px solid var(--warn);border-radius:8px;padding:12px;margin:10px 0}
+#jobAsk p{white-space:pre-wrap;margin-top:0}
+/* Im Gerät löschen kann diese Seite nichts. */
+#hwDlg button[onclick="hwReset()"]{display:none}
+#hwDlg .actions button:first-child{min-width:110px}
+.empty{color:var(--dim)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Selfbus KNX/IP Werkstatt</h1>
+  <span class="badge" id="version" style="cursor:default"></span>
+  <button class="sec" id="quit" onclick="quit()">Beenden</button>
+</header>
+<nav role="tablist">
+  <button role="tab" id="tabKeys" onclick="show('keys')">Schlüssel</button>
+  <button role="tab" id="tabRelease" onclick="show('release')">Release</button>
+  <button role="tab" id="tabDevice" onclick="show('device')">Gerät vorbereiten</button>
+</nav>
+
+<main>
+  <div class="card" id="job" hidden>
+    <h2 id="jobTitle"></h2>
+    <div id="jobAsk" hidden>
+      <p id="jobQuestion"></p>
+      <button onclick="answer(true)">Weiter</button>
+      <button class="sec" onclick="answer(false)">Abbrechen</button>
+    </div>
+    <p id="jobError"></p>
+    <div id="jobResult"></div>
+    <details id="jobLog"><summary>Protokoll</summary><pre id="jobLines"></pre></details>
+  </div>
+
+  <!-- ------------------------------------------------ Schlüssel -->
+  <section id="keys" hidden>
+    <div class="card">
+      <h2>Wer Releases signieren darf</h2>
+      <table class="list" id="keyList"></table>
+      <p><small>Diese Liste steckt in jeder Firmware. Geräte nehmen Online-Updates nur an,
+      wenn einer dieser Schlüssel sie signiert hat. Einen neuen Schlüssel lernen sie mit dem
+      nächsten Release kennen, und einen gesperrten lehnen sie ab, sobald das Release mit
+      der Sperre installiert ist.</small></p>
+      <div id="keyCommit"></div>
+    </div>
+
+    <div class="card">
+      <h2>Neuer Schlüssel auf einer Smartcard</h2>
+      <p>Der Schlüssel bleibt auf der Karte, die PIN wird nur am Kartenleser eingegeben.
+      Auf die Karte wird nichts geschrieben.</p>
+      <div class="two">
+        <div><label for="cardName">Name</label>
+          <input id="cardName" maxlength="24" placeholder="wer sie benutzt, und dass es eine Karte ist"></div>
+      </div>
+      <div id="cardSlots"></div>
+      <div class="actions">
+        <button class="sec work" onclick="start('/api/card')">Karte lesen</button>
+        <button class="work" id="cardAdd" onclick="addCard()" hidden>Übernehmen</button>
+      </div>
+      <p><small>Eine Karte kommt mit Schlüsseln, die nur für ihre Inbetriebnahme gedacht
+      sind. Besser ist einer, der auf ihr selbst erzeugt wurde: Er ersetzt den auf Platz 1.
+      Eine Karte, die schon etwas anderes öffnet, bleibt dafür außen vor.</small></p>
+    </div>
+
+    <div class="card">
+      <h2>Neuer Schlüssel mit Passwort</h2>
+      <div id="keyFileNew">
+        <div class="two">
+          <div><label for="keyName">Name</label>
+            <input id="keyName" maxlength="24" placeholder="wer damit signiert"></div>
+          <div></div>
+          <div><label for="keyPw">Passwort</label>
+            <input id="keyPw" type="password" autocomplete="new-password"></div>
+          <div><label for="keyPw2">Passwort wiederholen</label>
+            <input id="keyPw2" type="password" autocomplete="new-password"></div>
+        </div>
+        <div class="actions"><button class="work" onclick="newKey()">Anlegen</button></div>
+      </div>
+      <p><small id="keyFile"></small></p>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------ Release -->
+  <section id="release" hidden>
+    <div class="card">
+      <h2 class="step" id="stepVersion"><b>1</b>Version</h2>
+      <p id="versionNow"></p>
+      <div class="two">
+        <div><label for="newVersion">Neue Version</label><input id="newVersion" maxlength="15"></div>
+      </div>
+      <div class="actions"><button class="sec work" onclick="setVersion()">Setzen</button></div>
+    </div>
+
+    <div class="card">
+      <h2 class="step" id="stepCommit"><b>2</b>Committen</h2>
+      <div id="changed"></div>
+    </div>
+
+    <div class="card">
+      <h2 class="step" id="stepSign"><b>3</b>Bauen und signieren</h2>
+      <div id="signNoKey" hidden>Es gibt noch keinen Schlüssel. Unter
+        <a href="#" onclick="show('keys');return false">Schlüssel</a> einen anlegen.</div>
+      <div id="signForm">
+        <label for="signWith">Signieren mit</label>
+        <select id="signWith" onchange="signSync()">
+          <option value="card">Smartcard, PIN am Kartenleser</option>
+          <option value="file">Schlüsseldatei mit Passwort</option>
+        </select>
+        <div id="signPwBox"><label for="signPw">Passwort des Schlüssels</label>
+          <input id="signPw" type="password" autocomplete="off"></div>
+        <label class="chk"><input type="checkbox" id="noBuild" onchange="signSync()">
+          Nur signieren, was schon gebaut ist</label>
+        <div class="actions"><button class="work" id="sign" onclick="sign()"></button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="step" id="stepPublish"><b>4</b>Veröffentlichen</h2>
+      <div id="publish"></div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------ Gerät -->
+  <section id="device" hidden>
+    <div class="card">
+      <h2>Anschluss und Firmware</h2>
+      <div class="two">
+        <div><label for="port">USB-Anschluss</label><select id="port"></select></div>
+        <div><label for="firmware">Was auf das Gerät kommt</label>
+          <select id="firmware" onchange="writeSync()">
+            <option value="1">Firmware und Voreinstellungen</option>
+            <option value="">Nur Voreinstellungen</option>
+          </select></div>
+      </div>
+      <div class="actions"><button class="sec" onclick="loadDevices()">Anschlüsse neu suchen</button></div>
+      <p><small>Die Firmware entsteht aus dem aktuellen Stand der Quellen. Was das Gerät schon
+      weiß, behält es: ETS-Programmierung, Zertifikat, FDSK und alles, was unten leer
+      bleibt.</small></p>
+    </div>
+
+    <div class="card">
+      <h2>Voreinstellungen</h2>
+      <p>Alles ist freiwillig. Das Gerät übernimmt es beim ersten Start. Passwörter stehen
+      danach nur noch dort, im Repository und im öffentlichen Image nie.</p>
+      <label for="profile">Hardware-Profil</label>
+      <div class="pw">
+        <select id="profile" onchange="profilePick()"></select>
+        <button class="sec" id="profileEdit" onclick="openHw()">Bearbeiten</button>
+        <button class="sec" id="profileSave" onclick="profileDownload()">Speichern</button>
+      </div>
+      <input type="file" id="profileFile" accept=".json,application/json" hidden
+             onchange="profileRead()">
+      <p><small id="profileInfo"></small></p>
+
+      <div class="two">
+        <div><label for="name">Gerätename</label>
+          <input id="name" maxlength="31" placeholder="sbip"></div>
+        <div><label for="updateUrl">Update-Adresse (Manifest)</label>
+          <input id="updateUrl" maxlength="160" placeholder="https://…/release/manifest.json"></div>
+        <div><label for="ssid">WLAN</label><input id="ssid" maxlength="32"></div>
+        <div><label for="wifiPw">WLAN-Passwort</label>
+          <div class="pw"><input id="wifiPw" type="password" maxlength="64" autocomplete="off">
+            <button class="sec" onclick="reveal('wifiPw',this)">zeigen</button></div></div>
+        <div><label for="user">Benutzer für das Dashboard</label>
+          <input id="user" maxlength="31" autocomplete="off"></div>
+        <div><label for="userPw">Passwort für das Dashboard</label>
+          <div class="pw"><input id="userPw" type="password" maxlength="128"
+              autocomplete="new-password">
+            <button class="sec" onclick="reveal('userPw',this)">zeigen</button></div></div>
+        <div><label for="bright">Helligkeit der LEDs (%)</label>
+          <input id="bright" type="number" min="1" max="100" placeholder="unverändert"></div>
+        <div><label for="beat">Herzschlag-LED</label>
+          <select id="beat"><option value="">unverändert</option>
+            <option value="1">an</option><option value="0">aus</option></select></div>
+      </div>
+      <p id="deviceError" style="color:var(--err)"></p>
+      <div class="actions"><button class="work" id="write" onclick="write()"></button></div>
+    </div>
+  </section>
+</main>
+
+<!--{{HARDWARE DIALOG}}-->
+
+<script>
+// Was der Dialog für das Hardware-Profil aus dem Dashboard braucht.
+const $ = id => document.getElementById(id);
+const t = s => s;
+const esc = s => String(s).replace(/[&<>"]/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const dot = ok => `<span class="dot ${ok?'ok':'err'}"></span>`;
+function syncGroups(){
+  document.querySelectorAll('.grp').forEach(g => {
+    const head = [...g.children].slice(0, 2).find(e => e.matches('label.chk'));
+    const cb = head ? head.querySelector('input') : null;
+    if(cb) g.classList.toggle('off', !cb.checked);
+  });
+}
+document.addEventListener('change', e => { if(e.target.type === 'checkbox') syncGroups(); });
+/*{{HARDWARE SCRIPT}}*/
+</script>
+
+<script>
+// Aus der Adresse genommen, damit es nicht im Verlauf stehen bleibt.
+const TOKEN = location.hash.slice(1) || sessionStorage.getItem('token') || '';
+sessionStorage.setItem('token', TOKEN);
+history.replaceState(null, '', location.pathname);
+
+let S = null;           // Stand von Schlüsseln, Version und Quellen
+let D = null;           // Anschlüsse, Vorlagen, zuletzt Eingetragenes
+let job = null;         // der letzte Auftrag
+let profile = null;     // das Hardware-Profil, das mitgeht
+
+async function api(path, body){
+  const r = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {'X-Token': TOKEN, 'Content-Type': 'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const answer = await r.json();
+  if(!r.ok) throw new Error(answer.error);
+  return answer;
+}
+
+function show(name){
+  for(const [id, tab] of [['keys','tabKeys'], ['release','tabRelease'], ['device','tabDevice']]){
+    $(id).hidden = id !== name;
+    $(tab).setAttribute('aria-selected', id === name);
+  }
+  sessionStorage.setItem('tab', name);
+  if(name === 'device' && !D) loadDevices();
+  else if(name !== 'device') load();
+}
+
+const command = text => `<div class="cmd"><pre>${esc(text)}</pre>` +
+  `<button class="sec" onclick="copy(this)">kopieren</button></div>`;
+
+async function copy(button){
+  await navigator.clipboard.writeText(button.previousElementSibling.textContent);
+  button.textContent = 'kopiert';
+  setTimeout(() => button.textContent = 'kopieren', 1500);
+}
+
+function reveal(id, button){
+  const hidden = $(id).type === 'password';
+  $(id).type = hidden ? 'text' : 'password';
+  button.textContent = hidden ? 'verbergen' : 'zeigen';
+}
+
+/* --- Aufträge ------------------------------------------------------------ */
+
+async function start(path, body){
+  try { await api(path, body || {}); }
+  catch(e){ failed(e.message); return null; }
+  job = {path, lines: [], next: 0};
+  $('jobLines').textContent = '';
+  return follow();
+}
+
+function failed(message){
+  $('job').hidden = false;
+  $('job').className = 'card failed';
+  $('jobTitle').textContent = 'Nicht möglich';
+  $('jobError').textContent = message;
+  $('jobResult').innerHTML = '';
+  $('jobLog').hidden = $('jobAsk').hidden = true;
+  $('job').scrollIntoView({block: 'nearest'});
+}
+
+async function follow(){
+  for(;;){
+    let view;
+    try { view = await api('/api/job/' + job.next); }
+    catch(e){
+      working(false);
+      failed('Das Programm im Terminal antwortet nicht mehr.');
+      return null;
+    }
+    job.next = view.next;
+    jobShow(view);
+    if(view.state !== 'running'){
+      await finished(view);
+      return view.state === 'done' ? view.result : null;
+    }
+    await new Promise(done => setTimeout(done, 300));
+  }
+}
+
+function jobShow(view){
+  const running = view.state === 'running';
+  $('job').hidden = false;
+  $('job').className = 'card ' + view.state;
+  $('jobTitle').textContent = view.title + (running ? ' …' : '');
+  $('jobError').textContent = view.error;
+  $('jobAsk').hidden = !view.question;
+  $('jobQuestion').textContent = view.question || '';
+  if(running) $('jobResult').innerHTML = '';
+
+  const box = $('jobLines');
+  const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  if(view.lines.length) box.textContent += view.lines.join('\n') + '\n';
+  $('jobLog').hidden = !box.textContent;
+  if(running) $('jobLog').open = true;
+  if(atEnd) box.scrollTop = box.scrollHeight;
+  working(running);
+}
+
+function working(running){
+  document.querySelectorAll('.work').forEach(b => b.disabled = running);
+  $('quit').disabled = running;
+}
+
+async function answer(yes){
+  $('jobAsk').hidden = true;
+  await api('/api/answer', {yes});
+}
+
+/** Was nach einem Auftrag zu sagen ist. */
+async function finished(view){
+  const r = view.result, html = [];
+  if(view.state === 'done') $('jobLog').open = false;
+
+  if(r && r.added){
+    html.push(`<p>${dot(true)}„${esc(r.added)}“ steht jetzt in der Liste.</p>`);
+    if(r.file) html.push(`<p><b>Jetzt gleich:</b> Das Passwort und eine Kopie von
+      <code>${esc(r.file)}</code> in den Passwortmanager legen, und eine zweite Kopie der
+      Datei auf einen USB-Stick.</p>`);
+    for(const id of ['keyPw', 'keyPw2', 'keyName', 'cardName']) $(id).value = '';
+    $('cardSlots').innerHTML = '';
+    $('cardAdd').hidden = true;
+  }
+  if(r && r.slots) cardShow(r);
+  if(r && r.revoked) html.push(`<p>${dot(true)}„${esc(r.revoked)}“ ist gesperrt. Jetzt die
+    Version erhöhen und ein Release veröffentlichen, signiert von ${esc(r.others.join(' oder '))}.
+    Ein Gerät vertraut dem gesperrten Schlüssel, bis es dieses Release installiert hat.</p>`);
+  if(r && r.key){
+    html.push(`<p>${dot(true)}Version ${esc(r.version)} ist von „${esc(r.key)}“ signiert und
+      geprüft.</p>`);
+    // Sonst bekäme das nächste Release das Image von diesem.
+    $('noBuild').checked = false;
+  }
+  if(r && r.built){
+    html.push('<p>Was gebaut ist, bleibt erhalten und lässt sich noch einmal signieren.</p>');
+    $('noBuild').checked = true;
+    signSync();
+  }
+  if(r && r.settings){
+    html.push(deviceResult(r));
+    if(Object.values(r.settings).some(why => why)) $('job').className = 'card failed';
+  }
+
+  $('signPw').value = '';
+  $('jobResult').innerHTML = html.join('');
+  $('job').scrollIntoView({block: 'nearest'});
+  await load();
+}
+
+/* --- Schlüssel ----------------------------------------------------------- */
+
+async function load(){
+  try { S = await api('/api/state'); }
+  catch(e){ failed(e.message); return; }
+
+  const good = S.keys.filter(k => !k.revoked);
+  $('version').textContent = 'Version ' + S.version;
+
+  $('keyList').innerHTML = S.keys.length
+    ? '<tr><th>Name</th><th>Art</th><th>Fingerabdruck</th><th>Status</th><th></th></tr>' +
+      S.keys.map((k, i) => `<tr><td>${esc(k.name)}</td>
+        <td>${k.card ? 'Smartcard' : 'Datei'}</td><td><code>${k.fingerprint}</code></td>
+        <td>${k.revoked ? '<span class="dot err"></span>gesperrt am ' + esc(k.revoked)
+            : k.new ? '<span class="dot warn"></span>neu, den Geräten noch unbekannt'
+            : '<span class="dot ok"></span>gültig'}</td>
+        <td>${k.revoked ? '' : `<button class="sec work" onclick="revoke(${i})">Sperren</button>`}
+        </td></tr>`).join('')
+    : '<tr><td class="empty">Noch keiner. Ohne Schlüssel nehmen Geräte kein Online-Update an.</td></tr>';
+
+  $('keyCommit').innerHTML = S.changed.includes('include/firmware_keys.h')
+    ? '<p>Die Liste ist geändert und noch nicht committet:</p>' +
+      command('git add include/firmware_keys.h\ngit commit -m "chore(ota): update the signing keys"')
+    : good.length === 1
+    ? '<p><small class="warn">Das ist der einzige Schlüssel. Mit einem zweiten lassen sich die ' +
+      'Geräte auch dann noch erreichen, wenn dieser verloren geht oder gestohlen wird.</small></p>'
+    : '';
+
+  $('keyFileNew').hidden = S.has_key_file;
+  $('keyFile').textContent = S.has_key_file
+    ? 'Auf diesem Rechner liegt schon einer: ' + S.key_file + '. Er wird nicht überschrieben.'
+    : 'Der Schlüssel landet verschlüsselt in ' + S.key_file + ', außerhalb des Repositorys. ' +
+      'Das Passwort braucht mindestens ' + S.min_password + ' Zeichen.';
+  releaseShow(good);
+}
+
+function newKey(){
+  if($('keyPw').value !== $('keyPw2').value){
+    failed('Die beiden Passwörter sind verschieden.');
+    return;
+  }
+  start('/api/key', {name: $('keyName').value, password: $('keyPw').value});
+}
+
+function revoke(i){
+  const name = S.keys[i].name;
+  if(confirm('„' + name + '“ sperren?\n\nEin gesperrter Schlüssel lässt sich nicht wieder ' +
+             'freigeben, auch sein Name bleibt vergeben.')) start('/api/revoke', {name});
+}
+
+function cardShow(card){
+  $('cardSlots').innerHTML = `<p>Karte ${esc(card.card)}, ` +
+    (card.tries === null ? 'noch ohne PIN' : card.tries + ' PIN-Versuche übrig') + '</p>' +
+    card.slots.map(s => `<label class="chk"><input type="radio" name="slot" value="${s.slot}"
+      ${s.name ? 'disabled' : ''}> Platz ${s.slot}
+      <code>${s.fingerprint}</code> ${s.name ? 'schon in der Liste: ' + esc(s.name)
+        : `<span class="dim">ab Werk${s.slot === '1' ? ', wenn kein eigener erzeugt wurde' : ''}</span>`}</label>`).join('');
+  $('cardAdd').hidden = !card.slots.some(s => !s.name);
+}
+
+function addCard(){
+  const slot = document.querySelector('input[name=slot]:checked');
+  if(!slot){ failed('Bitte einen Platz auf der Karte auswählen.'); return; }
+  start('/api/card/key', {name: $('cardName').value, slot: slot.value});
+}
+
+/* --- Release ------------------------------------------------------------- */
+
+function releaseShow(good){
+  const manifest = S.manifest || {};
+  const signed = manifest.version === S.version && !!manifest.keys;
+  const fresh = S.version !== S.released;
+  const done = (id, yes) => $(id).classList.toggle('done', yes);
+
+  $('versionNow').textContent = 'In den Quellen steht ' + S.version + '. ' +
+    (S.released ? 'Das letzte committete Release ist ' + S.released + '.' : 'Ein Release gab es noch nicht.');
+  if(!$('newVersion').value || !fresh) $('newVersion').value = fresh ? S.version : next(S.version);
+  done('stepVersion', fresh);
+
+  $('changed').innerHTML = S.changed
+    ? '<p>Ein Release entsteht nur aus committeten Quellen. Das ist noch offen:</p>' +
+      `<pre>${esc(S.changed)}</pre>` +
+      (S.changed.trim() === 'M include/interface_config.h'
+        ? command('git commit -m "chore: version ' + S.version + '" include/interface_config.h') : '')
+    : '<p>Alles, was in die Firmware eingeht, ist committet.</p>';
+  done('stepCommit', !S.changed);
+
+  $('signNoKey').hidden = good.length > 0;
+  $('signForm').hidden = good.length === 0;
+  const [card, file] = $('signWith').options;
+  card.disabled = !good.some(k => k.card);
+  file.disabled = !good.some(k => !k.card);
+  if($('signWith').selectedOptions[0].disabled) $('signWith').value = card.disabled ? 'file' : 'card';
+  signSync();
+  done('stepSign', signed);
+
+  $('publish').innerHTML = signed
+    ? '<p>Version ' + esc(S.version) + ' liegt fertig in <code>release/</code>:</p>' +
+      command('git add release\ngit commit -m "release: version ' + S.version + '"\ngit push') +
+      '<p><small>Geräte finden es, wenn ihre Update-Adresse auf das Manifest zeigt.</small></p>'
+    : '<p class="empty">Die Befehle dafür stehen hier, sobald die Version signiert ist.</p>';
+  done('stepPublish', S.released === S.version && !!manifest.keys);
+}
+
+const next = version => version.replace(/\d+$/, n => +n + 1);
+const setVersion = () => start('/api/version', {version: $('newVersion').value});
+
+function signSync(){
+  $('signPwBox').hidden = $('signWith').value === 'card';
+  $('sign').textContent = $('noBuild').checked ? 'Signieren' : 'Bauen und signieren';
+}
+
+function sign(){
+  start('/api/release', {card: $('signWith').value === 'card', password: $('signPw').value,
+                         no_build: $('noBuild').checked});
+}
+
+/* --- Gerät vorbereiten --------------------------------------------------- */
+
+const KEEP = '', FILE = '…', OWN = '*';
+
+async function loadDevices(){
+  const first = !D;
+  const port = $('port').value;
+  try { D = await api('/api/devices'); }
+  catch(e){ failed(e.message); return; }
+
+  const ports = Object.entries(D.ports);
+  $('port').innerHTML = ports.length
+    ? ports.map(([id, text]) => `<option value="${esc(id)}">${esc(id)} – ${esc(text)}</option>`).join('')
+    : '<option value="">Kein Gerät gefunden</option>';
+  if(D.ports[port]) $('port').value = port;
+  if(first){ hardwareLimits(); lastFill(D.last || {}); }
+  writeSync();
+}
+
+function lastFill(last){
+  profile = last.hwconfig && last.hwconfig.knx_uart !== undefined ? last.hwconfig : null;
+  profileList(profile ? OWN : KEEP);
+  $('updateUrl').value = (last.hwconfig || {}).update_url || '';
+  $('ssid').value = (last.wifi || {}).ssid || '';
+  $('user').value = (last.login || {}).user || '';
+  $('bright').value = last.led_brightness || '';
+  $('beat').value = last.led_heartbeat === undefined || last.led_heartbeat === null
+    ? '' : +last.led_heartbeat;
+}
+
+function writeSync(){
+  $('write').textContent = $('firmware').value ? 'Bauen und auf das Gerät schreiben'
+                                               : 'Auf das Gerät schreiben';
+}
+
+/* Der Dialog des Dashboards fragt sonst das Gerät, was es kann. Hier ist noch
+ * keins da: Werte des ESP32-S3 mit 8 MB PSRAM, siehe HwConfig::toJson(). */
+function hardwareLimits(){
+  const pins = [...Array(49).keys()].filter(p => p < 22 || (p > 32 && (p < 35 || p > 37)));
+  hwState = {defaults: Object.values(D.profiles)[0], chip: 'ESP32-S3', gpio_count: 49,
+             uart_count: 3, psram_kib: 8192, psram_reserve_kib: 640, gpio_in: pins, gpio_out: pins};
+}
+
+function profileList(chosen){
+  const option = (value, text) => `<option value="${esc(value)}">${esc(text)}</option>`;
+  $('profile').innerHTML = option(KEEP, 'nicht mitgeben') +
+    (profile ? option(OWN, 'eigenes Profil') : '') +
+    Object.keys(D.profiles).map(n => option(n, 'Vorlage: ' + n)).join('') +
+    option(FILE, 'Datei öffnen …');
+  $('profile').value = chosen;
+  $('profileEdit').hidden = $('profileSave').hidden = chosen === KEEP;
+  const p = profile || {};
+  $('profileInfo').textContent = chosen === KEEP
+    ? 'Ein neues Gerät nimmt dann die Werte der Firmware, ein schon eingerichtetes behält seine.'
+    : 'KNX an GPIO ' + p.knx_rx + '/' + p.knx_tx + ', ' + p.buttons.length + ' Taster, ' +
+      p.leds.length + ' LED, Ethernet ' + (p.eth_enabled ? 'an' : 'aus') +
+      ', Uhr ' + (p.i2c_enabled ? 'an' : 'aus') + ', SD-Karte ' + (p.sd_enabled ? 'an' : 'aus');
+}
+
+function profilePick(){
+  const chosen = $('profile').value;
+  if(chosen === FILE){ profileList(profile ? OWN : KEEP); $('profileFile').click(); return; }
+  if(chosen === KEEP) profile = null;
+  else if(chosen !== OWN) profileTake(D.profiles[chosen]);
+  profileList(chosen);
+}
+
+function profileTake(p){
+  // Eine Datei darf lückenhaft sein, der Dialog braucht jedes Feld.
+  profile = Object.assign({}, hwState.defaults, p);
+  if(profile.update_url) $('updateUrl').value = profile.update_url;
+}
+
+async function profileRead(){
+  const file = $('profileFile').files[0];
+  $('profileFile').value = '';
+  if(!file) return;
+  let p;
+  try { p = JSON.parse(await file.text()); } catch(e){ p = null; }
+  if(!p || typeof p !== 'object' || p.knx_uart === undefined){
+    $('deviceError').textContent = 'Das ist kein Hardware-Profil.';
+    return;
+  }
+  $('deviceError').textContent = '';
+  if(p.rtc_charge_ohms && !confirm('Die Datei schaltet das Laden der Pufferzelle ein.\n\n' +
+      'Nur zulässig, wenn am Pufferanschluss der RTC ein Super-Cap oder ein Akku sitzt. Eine ' +
+      'nicht wiederaufladbare Zelle kann dabei auslaufen oder bersten.\n\nAbbrechen übernimmt ' +
+      'das Profil ohne Ladung.')) p.rtc_charge_ohms = 0;
+  profileTake(p);
+  profileList(OWN);
+}
+
+/* Diese vier gehören im Dashboard zum Gespräch mit dem Gerät. */
+function openHw(){
+  hwFill(Object.assign({}, profile, {update_url: $('updateUrl').value.trim()}));
+  $('hwChip').textContent = 'ESP32-S3 mit 8 MB PSRAM';
+  $('hwErr').textContent = '';
+  hwDlg.showModal();
+}
+
+async function hwPost(p){
+  // Nicht jedes Feld eines Profils hat im Dialog eine Eingabe.
+  profile = Object.assign({}, profile, p);
+  $('updateUrl').value = p.update_url;
+  profileList(OWN);
+  hwDlg.close();
+  return true;
+}
+
+function hwReset(){}
+function refreshHw(){}
+
+function profileDownload(){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(profile, null, 2)],
+                                        {type: 'application/json'}));
+  a.download = 'sbip-hardware.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/** Was eingetragen ist, oder warum es so nicht geht. */
+function settings(){
+  const value = id => $(id).value.trim();
+  const name = value('name'), ssid = value('ssid'), user = value('user'), url = value('updateUrl');
+
+  if(name && !/^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/.test(name))
+    throw 'Der Gerätename darf nur Buchstaben, Ziffern und Bindestriche haben.';
+  if(!ssid && $('wifiPw').value) throw 'Zum WLAN-Passwort fehlt der Name des WLANs.';
+  if(new TextEncoder().encode(ssid).length > 32) throw 'Der Name des WLANs ist zu lang.';
+  if(ssid && $('wifiPw').value && $('wifiPw').value.length < 8)
+    throw 'Ein WLAN-Passwort hat mindestens 8 Zeichen.';
+  if(ssid && !$('wifiPw').value && !confirm('Ist das WLAN „' + ssid + '“ wirklich offen, ohne Passwort?'))
+    throw 'Das WLAN-Passwort fehlt.';
+  if(url && !url.startsWith('https://')) throw 'Die Update-Adresse muss mit https:// beginnen.';
+  if(user && $('userPw').value.length < 8)
+    throw 'Das Passwort für das Dashboard braucht mindestens 8 Zeichen.';
+  if(!user && $('userPw').value) throw 'Zum Passwort für das Dashboard fehlt der Benutzer.';
+  // So prüft es auch Auth::recoveryPossible(): 1 ist Werkeinstellungen.
+  if(user && profile && !profile.button_assign.some(a => a.function === 1))
+    throw 'Ein Passwort für das Dashboard nimmt das Gerät nur an, wenn ein Taster die ' +
+          'Werkeinstellungen auslöst. Bitte im Hardware-Profil zuordnen.';
+
+  // Eine leere Adresse heißt auch im Profil: auf dem Gerät nichts ändern.
+  const hw = Object.assign({}, profile, {update_url: url});
+  for(const key of ['update_url', 'lpc_url']) if(!hw[key]) delete hw[key];
+  return {
+    hwconfig: Object.keys(hw).length ? hw : null, name,
+    wifi: ssid ? {ssid, password: $('wifiPw').value} : null,
+    login: user ? {user, password: $('userPw').value} : null,
+    led_brightness: value('bright') ? Math.min(100, Math.max(1, +value('bright'))) : null,
+    led_heartbeat: value('beat') ? value('beat') === '1' : null
+  };
+}
+
+async function write(){
+  $('deviceError').textContent = '';
+  let body;
+  try {
+    if(!$('port').value) throw 'Es ist kein Gerät angeschlossen.';
+    body = {port: $('port').value, firmware: !!$('firmware').value, settings: settings()};
+  } catch(e){ $('deviceError').textContent = e; return; }
+  await start('/api/prepare', body);
+}
+
+const SETTING = {hwconfig: 'Hardware-Profil und Update-Adresse', name: 'Gerätename', wifi: 'WLAN',
+                 login: 'Zugang zum Dashboard', led_brightness: 'Helligkeit', led_heartbeat: 'Herzschlag'};
+
+function deviceResult(r){
+  const rows = Object.entries(r.settings).map(([key, why]) =>
+    `<div>${dot(!why)}${SETTING[key] || esc(key)}${why ? ' abgelehnt: ' + esc(why) : ''}</div>`);
+  if(r.done === false) rows.push(`<div>${dot(false)}Die Voreinstellungen kamen beschädigt an.</div>`);
+  if(r.done === null && r.expected) rows.push(`<div><span class="dot warn"></span>Das Gerät hat
+    nicht gemeldet, ob es die Voreinstellungen übernommen hat. An einem USB-Anschluss mit
+    UART-Wandler ist das normal: Das Protokoll kommt nur am eigenen USB-Anschluss des
+    ESP32-S3.</div>`);
+  const link = u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`;
+  if(r.ip) rows.push(`<p>Das Gerät ist im Netz: ${r.url ? link(r.url) + ' oder ' : ''}${
+    link('https://' + r.ip)}</p>`);
+  else if(r.ap) rows.push(`<p>Das Gerät kennt kein WLAN, das es erreicht, und öffnet seinen
+    Access Point „${esc(r.ap)}“.</p>`);
+  else if(r.url) rows.push(`<div><span class="dot warn"></span>Das Gerät läuft, hat aber noch
+    keine Verbindung zum Netz. Stimmen Name und Passwort des WLANs?</div>`);
+  return rows.join('') || `<p>${dot(true)}Geschrieben.</p>`;
+}
+
+async function quit(){
+  await api('/api/quit', {});
+  document.body.innerHTML = '<main><p>Beendet. Dieses Fenster kann geschlossen werden.</p></main>';
+}
+
+/* --- Los ----------------------------------------------------------------- */
+
+(async () => {
+  await load();
+  show(sessionStorage.getItem('tab') || 'keys');
+  // Nach einem Neuladen der Seite läuft ein Auftrag weiter.
+  try {
+    if((await api('/api/job/0')).state === 'running'){ job = {next: 0}; follow(); }
+  } catch(e){}
+})();
+</script>
+</body>
+</html>

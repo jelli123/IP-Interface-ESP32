@@ -23,3 +23,7 @@ app1,     app,  ota_1,   0x400000, 0x3E0000,
 # Certificate and key of the web server, src/tls_cert.cpp. Apart from nvs
 # because a certificate chain from outside does not fit in there.
 certs,    data, nvs,     0x7E0000, 0x10000,
+# Settings for the first start, written over USB by scripts/gui.py and erased
+# by the device once it has read them, see src/preset.h. Behind the part of the
+# unassigned area that held knxcfg.
+preset,   data, 0x41,    0x7FC000, 0x4000,

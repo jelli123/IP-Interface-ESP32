@@ -564,14 +564,16 @@ void NetManager::handleWifiWatchdog()
     }
 }
 
-void NetManager::applyCredentials(const String& ssid, const String& password)
+bool NetManager::storeCredentials(const String& ssid, const String& password)
 {
+    if (ssid.length() == 0 || ssid.length() > 32) return false;
+
     sysLog.printf("New WiFi credentials for SSID %s\n", ssid.c_str());
 
     if (!netPrefs.begin(NET_NS, false))
     {
         sysLog.println("WiFi: could not open the credential store");
-        return; // no reboot - the AP stays up so the user can retry
+        return false;
     }
 
     netPrefs.putString(KEY_SSID, ssid);
@@ -584,8 +586,15 @@ void NetManager::applyCredentials(const String& ssid, const String& password)
     if (check != ssid)
     {
         sysLog.println("WiFi: credentials did not survive the write");
-        return;
+        return false;
     }
+    return true;
+}
+
+void NetManager::applyCredentials(const String& ssid, const String& password)
+{
+    // No reboot otherwise - the AP stays up so the user can retry.
+    if (!storeCredentials(ssid, password)) return;
 
     sysLog.println("WiFi: credentials stored, rebooting");
     scheduleReboot();
