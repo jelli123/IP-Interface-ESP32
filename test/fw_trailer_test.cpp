@@ -52,32 +52,41 @@ int main()
     std::string image;
     for (size_t i = 0; i < 5000; i++) image += (char)(i * 31 + i / 256);
 
-    // 30 46 ...: 72 octets, the longest there is. 30 44 ...: 70, the usual.
+    // ECDSA, 30 46 ...: 72 octets, the longest. 30 44 ...: 70, the usual.
     const std::string longest = "\x30\x46" + std::string(70, 'x');
     const std::string usual   = "\x30\x44" + std::string(68, 'x');
 
+    // RSA-2048 fills the field and has no structure.
+    std::string rsa;
+    for (size_t i = 0; i < 256; i++) rsa += (char)(i * 7 + 1);
+
     FwTrailer trailer;
 
-    bool split = true, read = true, bare = true;
+    bool split = true, read = true, full = true, bare = true;
     for (size_t block = 1; block <= 5200; block++)
     {
         std::string file = image + trailerOf("0.4.0", longest);
 
         split = split && feed(trailer, file, block) == file.substr(0, file.size() - FwTrailer::SIGNATURE);
         read  = read && trailer.version() != nullptr && std::string(trailer.version()) == "0.4.0" &&
-               trailer.signatureLength() == 72 &&
+               trailer.derLength() == 72 &&
                memcmp(trailer.signature(), longest.data(), 72) == 0;
+
+        feed(trailer, image + trailerOf("0.4.0", rsa), block);
+        full = full && trailer.version() != nullptr &&
+               memcmp(trailer.signature(), rsa.data(), 256) == 0;
 
         feed(trailer, image, block);
         bare = bare && !trailer.present() && trailer.version() == nullptr &&
-               trailer.signatureLength() == 0;
+               trailer.derLength() == 0;
     }
     expect("signed part, blocks of 1 to 5200 octets", split);
     expect("version and signature, blocks of 1 to 5200 octets", read);
+    expect("signature that fills the field, blocks of 1 to 5200 octets", full);
     expect("image without a trailer", bare);
 
     feed(trailer, image + trailerOf("0.4.0", usual), 2048);
-    expect("signature of 70 octets", trailer.signatureLength() == 70);
+    expect("signature of 70 octets", trailer.derLength() == 70);
 
     feed(trailer, trailerOf("0.4.0", usual), 7);
     expect("trailer and nothing else", trailer.present());
@@ -101,11 +110,11 @@ int main()
     feed(trailer, image + trailerOf("1234567890.1234", usual), 2048);
     expect("longest version", trailer.version() != nullptr);
     feed(trailer, image + trailerOf("0.4.0", "\x30\x47" + std::string(70, 'x')), 2048);
-    expect("signature longer than its field", trailer.signatureLength() == 0);
+    expect("signature longer than its field", trailer.derLength() == 0);
     feed(trailer, image + trailerOf("0.4.0", "\x30\xff" + std::string(70, 'x')), 2048);
-    expect("signature length in the long form", trailer.signatureLength() == 0);
+    expect("signature length in the long form", trailer.derLength() == 0);
     feed(trailer, image + trailerOf("0.4.0", ""), 2048);
-    expect("no signature in the field", trailer.signatureLength() == 0);
+    expect("no signature in the field", trailer.derLength() == 0);
 
     printf("\n%s\n", failures ? "FAILED" : "PASSED");
     return failures ? 1 : 0;

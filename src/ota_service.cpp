@@ -444,6 +444,9 @@ void OtaService::installTask(void* arg)
     case FwSignature::WRONG:
         refusal = "the signature does not fit - image rejected";
         break;
+    case FwSignature::REVOKED:
+        refusal = "signed with the revoked key '" + signature.signer() + "' - image rejected";
+        break;
     case FwSignature::VALID:
         if (compareVersions(signature.version(), FIRMWARE_VERSION) <= 0)
         {

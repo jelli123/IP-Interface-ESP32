@@ -2,12 +2,17 @@
  *  fw_trailer.h - What scripts/release.py puts behind a firmware image.
  *
  *      image | "SBIPSIG1" | version | signature
- *                 8 octets      16          72
+ *                 8 octets      16         256
  *
  *  The signature covers everything in front of it, the version included:
- *  otherwise an old image could be offered as a new one. It is ECDSA over
- *  P-256 and SHA-256, DER encoded. That encoding is 70 to 72 octets long and
- *  carries its own length, the rest is zeros. So is the rest of the version.
+ *  otherwise an old image could be offered as a new one. Which kind it is
+ *  depends on the key, over SHA-256 both:
+ *
+ *    - ECDSA P-256 from a key file. DER encoded, which takes up to 72 octets
+ *      and carries its own length. The rest of the field is zeros.
+ *    - RSA-2048 with PKCS#1 v1.5 from a smart card, which fills the field.
+ *
+ *  The rest of the version is zeros as well.
  *
  *  The boot loader takes the length of an image from its header and does not
  *  look at what follows.
@@ -25,11 +30,14 @@ class FwTrailer
 public:
     static const size_t MAGIC     = 8;
     static const size_t VERSION   = 16;
-    static const size_t SIGNATURE = 72;
+    static const size_t SIGNATURE = 256;
     static const size_t LENGTH    = MAGIC + VERSION + SIGNATURE;
 
     /** The part of the trailer that is signed along with the image. */
     static const size_t SIGNED = MAGIC + VERSION;
+
+    /** The longest ECDSA signature over P-256. */
+    static const size_t DER = 72;
 
     void begin() { _held = 0; }
 
@@ -91,12 +99,12 @@ public:
 
     const uint8_t* signature() const { return _tail + SIGNED; }
 
-    /** Length of the signature, 0 if it is not a DER sequence that fits. */
-    size_t signatureLength() const
+    /** Length of an ECDSA signature, 0 if there is no DER sequence that fits. */
+    size_t derLength() const
     {
         const uint8_t* der = signature();
 
-        if (!present() || der[0] != 0x30 || der[1] > SIGNATURE - 2) return 0;
+        if (!present() || der[0] != 0x30 || der[1] > DER - 2) return 0;
         return (size_t)der[1] + 2;
     }
 

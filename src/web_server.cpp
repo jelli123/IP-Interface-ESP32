@@ -70,8 +70,8 @@ static bool   g_uploadHashFailed = false;
  * carry it: a refused begin() leaves the previous error in place. */
 static String g_uploadError;
 
-/* Set when the image was refused for its signature: "missing" or "wrong".
- * The dashboard asks whether it should be installed all the same. */
+/* Set when the image was refused for its signature: "missing", "wrong" or
+ * "revoked". The dashboard asks whether it should be installed all the same. */
 static const char* g_uploadUnsigned = nullptr;
 
 /** Update has been started by an upload and not been ended yet. */
@@ -1465,9 +1465,10 @@ static void registerOtaRoutes()
      * device. X-MD5 is still accepted for tooling that only produces MD5, but
      * SHA-256 takes precedence when both are present.
      *
-     * An image that scripts/release.py has not signed, or not with our key, is
-     * refused with 422. "X-Allow-Unsigned: 1" takes it nevertheless, for a
-     * build of one's own: whoever may upload here could use the USB port too.
+     * An image that scripts/release.py has not signed, or not with a key that
+     * is good here (include/firmware_keys.h), is refused with 422.
+     * "X-Allow-Unsigned: 1" takes it nevertheless, for a build of one's own:
+     * whoever may upload here could use the USB port too.
      */
     // Exact: without it this handler also takes POST /api/ota/switch, and a
     // request meant to change the boot slot is answered with "upload
@@ -1651,18 +1652,23 @@ static void registerOtaRoutes()
                 if (signature != FwSignature::VALID)
                 {
                     bool missing = signature == FwSignature::MISSING;
+                    bool revoked = signature == FwSignature::REVOKED;
 
                     if (request->header("X-Allow-Unsigned") != "1")
                     {
-                        g_uploadUnsigned = missing ? "missing" : "wrong";
-                        g_uploadError = missing ? "the image is not signed"
-                                                : "the signature does not fit";
+                        g_uploadUnsigned = missing   ? "missing"
+                                           : revoked ? "revoked"
+                                                     : "wrong";
+                        g_uploadError = missing   ? String("the image is not signed")
+                                        : revoked ? "signed with the revoked key '" +
+                                                        g_uploadSignature.signer() + "'"
+                                                  : String("the signature does not fit");
                         sysLog.println("OTA: " + g_uploadError + " - refused");
                         Update.abort();
                         return;
                     }
                     sysLog.printf("OTA: %s signature, taken on request\n",
-                                  missing ? "no" : "wrong");
+                                  missing ? "no" : revoked ? "revoked" : "wrong");
                 }
 
                 if (!Update.end(true))

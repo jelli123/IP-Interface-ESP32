@@ -1182,11 +1182,11 @@ Ein Release ist ein Befehl:
 python scripts/release.py
 ```
 
-[scripts/release.py](scripts/release.py) fragt nach dem Passwort des
-Schlüssels, baut, signiert, prüft die Signatur und sagt, was danach
-einzuchecken ist. Gebaut und signiert wird auf dem eigenen Rechner, GitHub
-verteilt nur die fertigen Dateien. Wer dort eindringt, kann sie austauschen,
-aber nicht signieren.
+[scripts/release.py](scripts/release.py) zeigt, welchen Schlüsseln das Release
+vertrauen wird, fragt nach dem Passwort, baut, signiert, prüft die Signatur und
+sagt, was danach einzuchecken ist. Gebaut und signiert wird auf dem eigenen
+Rechner, GitHub verteilt nur die fertigen Dateien. Wer dort eindringt, kann sie
+austauschen, aber nicht signieren.
 
 Vorher gehört die Version in
 [include/interface_config.h](include/interface_config.h) erhöht
@@ -1197,10 +1197,14 @@ warnt es.
 | Aufruf | Wirkung |
 |---|---|
 | `release.py` | alle Umgebungen bauen und signieren |
-| `release.py -e esp32s3` | nur diese |
+| `release.py --card` | dasselbe mit der Smartcard; ohne Schlüsseldatei die Vorgabe |
+| `release.py -e esp32s3` | nur diese Umgebung |
 | `release.py --no-build` | nur signieren, was schon gebaut ist |
-| `release.py --key DATEI` | Schlüssel von einer anderen Stelle |
-| `release.py --new-key` | Schlüssel anlegen, einmalig |
+| `release.py --key DATEI` | Schlüsseldatei von einer anderen Stelle |
+| `release.py --keys` | zeigen, wer signieren darf |
+| `release.py --new-key` | Schlüsseldatei anlegen und eintragen |
+| `release.py --new-key --card` | Schlüssel einer Smartcard eintragen |
+| `release.py --revoke` | Schlüssel sperren; zeigt die Namen und fragt nach |
 
 Ergebnis in `release/`:
 
@@ -1209,27 +1213,92 @@ firmware_esp32s3_<Version>.bin
 manifest.json
 ```
 
-#### Der Schlüssel
+#### Die Schlüssel
 
-Er liegt außerhalb des Repositorys in `~/.config/sbip/firmware-key.pem` und ist
-mit einem Passwort verschlüsselt. Angelegt wird er einmal mit `--new-key`.
-Seine öffentliche Hälfte schreibt das Skript nach
-[include/firmware_key.h](include/firmware_key.h), über sie kennt ihn jedes
-Gerät. Nötig ist dafür `openssl` im Pfad; unter Windows bringt Git es mit, in
-`C:\Program Files\Git\usr\bin`.
+Wer Releases macht, hat einen eigenen Schlüssel mit eigenem Passwort, entweder
+als Datei oder auf einer Smartcard. Die öffentlichen Hälften stehen alle in
+[include/firmware_keys.h](include/firmware_keys.h), über diese Liste kennt sie
+jedes Gerät. Jeder gültige Schlüssel darf allein signieren.
+
+Die Datei liegt außerhalb des Repositorys in `~/.config/sbip/firmware-key.pem`
+und ist mit dem Passwort verschlüsselt. Nötig ist `openssl` im Pfad; unter
+Windows bringt Git es mit, in `C:\Program Files\Git\usr\bin`.
 
 * **Sichern:** Datei und Passwort in den Passwortmanager, dazu eine Kopie der
   Datei auf einen USB-Stick.
 * **Neuer Rechner:** die Datei aus der Sicherung an dieselbe Stelle legen.
   Fehlt sie, nennt das Skript den Ort.
-* **Verloren:** mit `--new-key` einen neuen anlegen. Geräte mit dem alten
-  lehnen Online-Updates dann ab und brauchen einmal einen Upload von Hand.
-* **Eigener Fork:** ebenfalls `--new-key`. Die eigenen Geräte nehmen danach nur
-  noch die eigenen Updates.
+* **Von Anfang an zwei Schlüssel:** Geht einer verloren oder wird gestohlen,
+  erreicht der andere die Geräte noch. Mit nur einem bleibt dann der Upload von
+  Hand an jedem Gerät.
+* **Weiterer Schlüssel:** `--new-key`, danach die Liste einchecken. Ausgelieferte
+  Geräte lernen ihn erst mit dem nächsten Release, und das muss deshalb noch ein
+  Schlüssel signieren, den sie schon kennen. Das Skript achtet darauf: Es
+  vergleicht mit dem Manifest des letzten eingecheckten Releases.
+* **Eigener Fork:** die Einträge aus der Liste nehmen und mit `--new-key` einen
+  eigenen anlegen. Die eigenen Geräte nehmen danach nur noch die eigenen
+  Updates.
+
+> Ein Gerät, das ein Release übersprungen hat, kennt auch dessen neue Schlüssel
+> nicht. Wer den Schlüssel wechselt, signiert deshalb am besten noch eine Weile
+> mit dem alten.
 
 Eine Signatur gilt für alles, was im Image steckt, auch für die Bibliotheken.
 Deshalb stehen sie in [platformio.ini](platformio.ini) alle auf einem festen
-Stand und nicht auf einem Branch.
+Stand und nicht auf einem Branch. Sie gilt auch für die Schlüsselliste: Steht
+beim Signieren ein unbekannter Name darin, nicht weitermachen.
+
+#### Einen Schlüssel sperren
+
+```bash
+python scripts/release.py --revoke
+```
+
+Das Skript zeigt alle Schlüssel und fragt nach dem Namen.
+
+Der gesperrte Eintrag bleibt mit dem Datum in der Liste. Ein Gerät mit dieser Firmware
+lehnt Updates mit dem gesperrten Schlüssel ab und nennt ihn im Protokoll beim
+Namen; derselbe Schlüssel lässt sich nicht wieder eintragen. Danach die Liste
+einchecken, `FIRMWARE_VERSION` erhöhen und ein Release mit einem anderen
+Schlüssel veröffentlichen.
+
+> **Die Sperre steckt in der Firmware.** Ein Gerät vertraut dem gesperrten
+> Schlüssel, bis es dieses Release installiert hat. Nach einem Diebstahl also
+> die Geräte zügig aktualisieren.
+
+#### Mit einer Smartcard signieren
+
+Der Schlüssel verlässt die Karte nie, und die PIN wird am Kartenleser
+eingegeben, nicht am Rechner. Vorgesehen sind TeleSec-Karten mit
+IDKey-Anwendung (MyCard) in einem Leser mit Tastenfeld, unter Linux mit
+laufendem `pcscd`. Ein Leser ohne Tastenfeld wird abgelehnt.
+
+Zum Einrichten gehört eine **eigene Karte**, auf der die PIN gesetzt und mit der
+Software von TeleSec ein neuer Schlüssel erzeugt ist. Er landet auf Platz 1. Die
+Schlüssel, die eine Karte ab Werk mitbringt, sind für die Inbetriebnahme
+gedacht. `--new-key --card` zeigt alle Plätze, fragt, welcher es sein soll, und
+probiert ihn mit einer Signatur aus. Nach der PIN fragt ein Release erst, wenn
+der Build fertig ist.
+
+> Eine MyCard mit TCOS 3 kann nur RSA-2048. Das BSI empfiehlt für neue
+> Anwendungen mindestens 3000 Bit. Dafür lässt sich dieser Schlüssel nicht vom
+> Rechner kopieren, anders als eine Schlüsseldatei samt mitgelesenem Passwort.
+
+Schließt die Karte doch noch etwas anderes auf, zum Beispiel eine Festplatte,
+geht das nicht kaputt. [scripts/tcos_card.py](scripts/tcos_card.py) ist darauf
+ausgelegt:
+
+* Es sendet nur Kommandos aus einer festen Liste. Sie lesen und rechnen, keines
+  davon legt auf der Karte etwas an, ändert oder löscht.
+* Den letzten PIN-Versuch rührt es nicht an. Nach drei falschen Eingaben ist
+  eine solche Karte endgültig gesperrt, mit allem, was sie sonst öffnet. Die
+  richtige PIN an anderer Stelle setzt den Zähler zurück.
+
+Die PIN und ihr Zähler gelten aber für die ganze Karte, deshalb besser getrennt.
+
+> Auf einer Karte, die schon etwas aufschließt, keine Schlüssel mit der Software
+> von TeleSec erzeugen. Sie sucht sich den Platz selbst aus und hat im Versuch
+> den belegten Platz 1 überschrieben.
 
 #### Das Manifest
 
@@ -1239,7 +1308,8 @@ eigenen Eintrag. `esp32s3_trace` bekommt deshalb eine Datei, aber **keinen**
 Manifest-Eintrag: Den hat schon `esp32s3`.
 
 Die Buildnummer steht als `build` im Manifest. Das Gerät liest sie nicht, aber
-sie beantwortet später die Frage, welcher Stand das eigentlich war.
+sie beantwortet später die Frage, welcher Stand das eigentlich war. Auch `keys`
+ist nur für das Skript da: die Schlüssel, die Geräte mit diesem Release kennen.
 
 > Binärdateien im Repository lassen es wachsen. Wer das vermeiden will, hängt
 > dieselben Dateien an ein **GitHub-Release** und trägt dessen Download-URL als
@@ -1977,9 +2047,12 @@ die Funktion, dort sind Uploads aber ohnehin gesperrt.
 Die Prüfsumme sichert gegen **Übertragungsfehler und abgeschnittene Uploads**,
 aber nicht gegen einen Angreifer: Wer die Datei austauschen kann, ändert die
 Prüfsumme gleich mit. Dagegen steht die Signatur, die
-[scripts/release.py](scripts/release.py) an jedes Image hängt (ECDSA über
-P-256 und SHA-256). Das Gerät prüft sie mit dem eingebauten öffentlichen
-Schlüssel, ebenfalls **vor** `Update.end()`.
+[scripts/release.py](scripts/release.py) an jedes Image hängt: ECDSA über P-256
+aus einer Schlüsseldatei oder RSA-2048 von einer Smartcard, beide über SHA-256.
+Das Gerät prüft sie mit den öffentlichen Schlüsseln aus
+[include/firmware_keys.h](include/firmware_keys.h), ebenfalls **vor**
+`Update.end()`. Eine Signatur mit einem [gesperrten
+Schlüssel](#einen-schlüssel-sperren) gilt als falsch.
 
 | Weg | Ohne oder mit falscher Signatur |
 |---|---|
@@ -1997,7 +2070,7 @@ curl -k -H "X-Allow-Unsigned: 1" -F firmware=@.pio/build/esp32s3/firmware.bin \
      https://sbip.local/api/ota
 ```
 
-Der Anhang ist 96 Byte lang und steht hinter dem Image: `SBIPSIG1`, die Version
+Der Anhang ist 280 Byte lang und steht hinter dem Image: `SBIPSIG1`, die Version
 und die Signatur über alles davor, siehe [src/fw_trailer.h](src/fw_trailer.h).
 Die Version ist mit signiert, weil das Manifest es nicht ist. Sonst ließe sich
 ein altes Release mit einer bekannten Lücke als neues anbieten. Online nimmt

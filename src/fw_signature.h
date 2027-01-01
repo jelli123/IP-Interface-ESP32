@@ -5,7 +5,7 @@
  *  was sent. Who can replace the image can replace the checksum with it, and
  *  the online update does not check the certificate of the server either. The
  *  signature settles that: it is made on the computer that builds the release
- *  (scripts/release.py), and the key never leaves it.
+ *  (scripts/release.py), with a key that stays there or on a smart card.
  */
 #pragma once
 
@@ -21,7 +21,8 @@ public:
     enum Result
     {
         MISSING, ///< nothing behind the image
-        WRONG,   ///< another key, or the image has been changed
+        WRONG,   ///< a key we do not know, or the image has been changed
+        REVOKED, ///< by one of our keys, but that is not to be trusted any more
         VALID
     };
 
@@ -36,8 +37,12 @@ public:
     /** Version the signature vouches for, empty unless finish() said VALID. */
     const String& version() const { return _version; }
 
+    /** Name of the key that signed, for VALID and REVOKED. */
+    const String& signer() const { return _signer; }
+
 private:
     FwHash    _hash;
     FwTrailer _trailer;
     String    _version;
+    String    _signer;
 };

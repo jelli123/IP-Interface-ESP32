@@ -2,8 +2,8 @@
 # Build and run the host tests of KNX Secure: the frames and cryptography,
 # the management access policies and the bounds of the memory services. The
 # address ranges that may reach the device. What is split off a signed
-# firmware file. And the TLS layer of the dashboard, against the client side
-# of mbedTLS.
+# firmware file, and what a smart card gets to see that signs one. And the TLS
+# layer of the dashboard, against the client side of mbedTLS.
 #
 # Needs a C++ compiler and one PlatformIO build before it, which fetches the
 # KNX stack: its portable AES stands in for mbedTLS here.
@@ -112,6 +112,8 @@ echo
 "$out/net_address_test"
 echo
 "$out/fw_trailer_test"
+echo
+python3 "$root/test/tcos_card_test.py"
 echo
 "$out/security_proxy_test"
 echo

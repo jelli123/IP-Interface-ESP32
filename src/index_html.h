@@ -2098,6 +2098,10 @@ const EN = {
   'This firmware is not signed. The device cannot tell who made it.\n\nOnly '
 + 'go on if you built it yourself or know the source for certain.\n\n'
 + 'Install it anyway?',
+['Diese Firmware ist mit einem gesperrten Schlüssel signiert. Sie kann von '
++ 'jemandem stammen, der ihn gestohlen hat.\n\nTrotzdem installieren?']:
+  'This firmware is signed with a revoked key. It may come from someone who '
++ 'has stolen it.\n\nInstall it anyway?',
 ['Die Signatur dieser Firmware passt nicht zu diesem Gerät. Entweder ist sie '
 + 'mit einem anderen Schlüssel signiert, oder die Datei wurde '
 + 'verändert.\n\nTrotzdem installieren?']:
@@ -5241,7 +5245,7 @@ async function sha256Hex(file){
 /* Hängt an der Datei eine Signatur (src/fw_trailer.h)? Ob sie auch stimmt,
  * prüft das Gerät - hier geht es nur darum, vor dem Hochladen zu fragen. */
 async function hasSignature(file){
-  return await file.slice(-96, -88).text() === 'SBIPSIG1';
+  return await file.slice(-280, -272).text() === 'SBIPSIG1';
 }
 
 function sendFirmware(file, hash, unsigned){
@@ -5281,10 +5285,16 @@ async function upload(){
   let r;
   try {
     r = await sendFirmware(file, hash, unsigned);
-    if(r.status === 422 && !unsigned && confirm(t('Die Signatur dieser Firmware passt '
-        + 'nicht zu diesem Gerät. Entweder ist sie mit einem anderen Schlüssel signiert, '
-        + 'oder die Datei wurde verändert.\n\nTrotzdem installieren?')))
-      r = await sendFirmware(file, hash, true);
+    if(r.status === 422 && !unsigned){
+      const revoked = (await r.clone().json()).signature === 'revoked';
+      if(confirm(revoked
+          ? t('Diese Firmware ist mit einem gesperrten Schlüssel signiert. Sie kann von '
+            + 'jemandem stammen, der ihn gestohlen hat.\n\nTrotzdem installieren?')
+          : t('Die Signatur dieser Firmware passt '
+            + 'nicht zu diesem Gerät. Entweder ist sie mit einem anderen Schlüssel signiert, '
+            + 'oder die Datei wurde verändert.\n\nTrotzdem installieren?')))
+        r = await sendFirmware(file, hash, true);
+    }
   }
   catch(e){ $('updState').textContent = t('Übertragung abgebrochen'); return; }
 
