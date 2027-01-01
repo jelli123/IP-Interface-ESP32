@@ -13,7 +13,7 @@
  * up, WiFi is not started at all and none of the WiFi machinery below runs.
  * Otherwise the usual WiFi path applies, with three ways to get credentials
  * into the device:
- *   - Improv over the USB serial port, during the first IMPROV_WINDOW_MS
+ *   - Improv over the USB serial port
  *   - the captive portal of the provisioning access point
  *   - whatever is already stored in NVS from a previous run
  */
@@ -77,6 +77,9 @@ public:
 
     /** @return false if the name is empty or too long, or nothing was stored. */
     bool storeCredentials(const String& ssid, const String& password);
+
+    /** Back to the stored network, after an attempt at another one. */
+    void resumeStation();
 
     /** Store new credentials and schedule a reboot. */
     void applyCredentials(const String& ssid, const String& password);

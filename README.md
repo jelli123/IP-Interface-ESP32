@@ -1529,9 +1529,14 @@ bekannten Schwächen des Soft-AP-Verfahrens – Smartphones mögen Access Points
 ohne Internetzugang nicht und wechseln oft eigenmächtig ins Mobilfunknetz
 zurück.
 
-Diese Firmware nutzt die **serielle** Variante. In den ersten 120 s nach dem
-Start nimmt sie Zugangsdaten von [improv-wifi.com](https://www.improv-wifi.com/)
+Diese Firmware nutzt die **serielle** Variante. Solange sie nicht über Ethernet
+läuft, nimmt sie Zugangsdaten von [improv-wifi.com](https://www.improv-wifi.com/)
 oder aus ESP Web Tools entgegen. Der Captive-Portal-Weg bleibt parallel nutzbar.
+
+Das Gerät probiert die Zugangsdaten sofort aus. Kommt die Verbindung zustande,
+speichert es sie und startet neu, sonst kehrt es zum bisherigen WLAN zurück. Für
+ein WLAN, das gerade nicht in Reichweite ist, gibt es die
+[Voreinstellungen](#voreinstellungen-mitgeben).
 
 Verwendet wird die Upstream-Bibliothek
 [jnthas/Improv-WiFi-Library](https://github.com/jnthas/Improv-WiFi-Library).

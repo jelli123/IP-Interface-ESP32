@@ -244,6 +244,11 @@ bool NetManager::startStation()
     return true;
 }
 
+void NetManager::resumeStation()
+{
+    if (_wifiEnabled && !_ethMode && !_apMode) startStation();
+}
+
 String NetManager::apName() const
 {
     /*

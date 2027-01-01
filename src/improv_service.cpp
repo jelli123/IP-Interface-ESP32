@@ -8,6 +8,8 @@
 #include "improv_service.h"
 
 #include "log_buffer.h"
+#include "net_manager.h"
+
 ImprovService improvService;
 
 #ifndef DISABLE_IMPROV
@@ -20,13 +22,21 @@ static bool       s_connected = false;
 static void onImprovError(ImprovTypes::Error err)
 {
     sysLog.printf("Improv error: %d\n", (int)err);
+
+    // The library has dropped the connection for its attempt. Left to the
+    // watchdog, the driver would go on trying the network that failed.
+    if (err == ImprovTypes::Error::ERROR_UNABLE_TO_CONNECT) netManager.resumeStation();
 }
 
 static void onImprovConnected(const char* ssid, const char* password)
 {
-    (void)password;
     sysLog.printf("Improv provisioned SSID %s\n", ssid);
     s_connected = true;
+
+    // The library has only connected, it stores nothing. Same way as from the
+    // dashboard, restart included: that also closes the access point and lets
+    // the KNX stack start on the interface it will use.
+    netManager.applyCredentials(ssid, password);
 }
 
 void ImprovService::begin()
