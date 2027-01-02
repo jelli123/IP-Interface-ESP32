@@ -1,10 +1,10 @@
 {
-  "version": "0.3.0",
+  "version": "0.3.1",
   "ota": {
     "ESP32-S3": {
-      "path": "firmware_esp32s3_0.3.0.bin",
-      "sha256": "cd226e06baaef62eaf02aee2390041560a1591c6b048dd5f6b8d3ab223eaf613",
-      "build": 1179
+      "path": "firmware_esp32s3_0.3.1.bin",
+      "sha256": "99321a2bf98884bccfd96a82702e3541da570fa71af6d0b007a74de70c5f0344",
+      "build": 1183
     }
   },
   "keys": {
