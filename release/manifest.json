@@ -1,10 +1,14 @@
 {
-  "version": "0.1.0",
+  "version": "0.3.0",
   "ota": {
-    "ESP32": {
-      "path": "firmware_esp32dev_0.1.0.bin",
-      "sha256": "042e08782703862e6d006b367ecded053e9227ca0556824e8ecf6553e92d48dd",
-      "build": 270
+    "ESP32-S3": {
+      "path": "firmware_esp32s3_0.3.0.bin",
+      "sha256": "cd226e06baaef62eaf02aee2390041560a1591c6b048dd5f6b8d3ab223eaf613",
+      "build": 1179
     }
+  },
+  "keys": {
+    "MyCard jelli123 CodeSign": "ce25cc1b3002c151434c8ffb641025b71f08370e338937e5b34b198241947f10",
+    "jelli123 CodeSign": "6962b2ae3132430cccf4191e6fcf6df694650a82ac3af449b07fef23e61410f3"
   }
 }
