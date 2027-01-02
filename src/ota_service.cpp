@@ -6,7 +6,9 @@
 #include <Preferences.h>
 #include <Update.h>
 #include <WiFiClientSecure.h>
+#include <esp_app_format.h>
 #include <esp_ota_ops.h>
+#include <esp_partition.h>
 
 #include "build_info.h"
 #include "fw_hash.h"
@@ -603,6 +605,22 @@ static bool takeSwitchFlag()
     return pending;
 }
 
+/**
+ * Does the slot hold an image that can start?
+ *
+ * Update keeps back the first 16 octets until the image has been accepted, so
+ * they are missing after one that was refused. Its descriptor comes behind
+ * them and is there by then, which is why that one alone proves nothing.
+ */
+static bool holdsImage(const esp_partition_t* part, esp_app_desc_t& desc)
+{
+    uint8_t magic = 0;
+
+    return esp_partition_read(part, 0, &magic, sizeof(magic)) == ESP_OK &&
+           magic == ESP_IMAGE_HEADER_MAGIC &&
+           esp_ota_get_partition_description(part, &desc) == ESP_OK;
+}
+
 /** One slot as a JSON object. */
 static String partitionJson(const esp_partition_t* part, bool running)
 {
@@ -635,13 +653,13 @@ static String partitionJson(const esp_partition_t* part, bool running)
 
     json += "\"state\":\"" + String(stateName) + "\",";
 
-    // Does the slot hold a bootable image at all? That much the IDF descriptor
-    // still tells us reliably, even though its contents do not.
+    // The note is about the firmware that ran from here last. A refused update
+    // has overwritten that one.
     esp_app_desc_t desc;
-    bool           valid = esp_ota_get_partition_description(part, &desc) == ESP_OK;
+    bool           valid = holdsImage(part, desc);
 
     json += "\"valid\":" + String(valid ? "true" : "false") + ",";
-    json += "\"firmware\":\"" + jsonEscape(slotRecord(part->label)) + "\"}";
+    json += "\"firmware\":\"" + (valid ? jsonEscape(slotRecord(part->label)) : String()) + "\"}";
     return json;
 }
 
@@ -739,8 +757,7 @@ bool OtaService::switchPartition(String& error)
     const esp_partition_t* other = otherSlot();
     esp_app_desc_t         desc;
 
-    if (other == nullptr ||
-        esp_ota_get_partition_description(other, &desc) != ESP_OK)
+    if (other == nullptr || !holdsImage(other, desc))
     {
         error = "the other slot holds no valid firmware";
         sysLog.println("OTA: " + error);

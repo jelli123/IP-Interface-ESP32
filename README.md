@@ -2144,6 +2144,11 @@ curl -k -H "X-Allow-Unsigned: 1" -F firmware=@.pio/build/esp32s3/firmware.bin \
      https://sbip.local/api/ota
 ```
 
+> Geprüft wird, wenn das Image fertig geschrieben ist. Auch ein abgelehntes
+> überschreibt deshalb den Slot, der gerade nicht läuft. Das Dashboard zeigt ihn
+> danach als *leer*, und zurückwechseln geht erst nach dem nächsten Update
+> wieder.
+
 Der Anhang ist 280 Byte lang und steht hinter dem Image: `SBIPSIG1`, die Version
 und die Signatur über alles davor, siehe [src/fw_trailer.h](src/fw_trailer.h).
 Die Version ist mit signiert, weil das Manifest es nicht ist. Sonst ließe sich

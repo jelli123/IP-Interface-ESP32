@@ -2511,7 +2511,8 @@ async function refresh(){
                undefined:'ohne OTA-Vermerk'};
   const slot = p => p.label + ' \u00b7 '
       + (p.firmware || t(p.valid ? 'unbekannt' : 'leer'))
-      + ' \u00b7 ' + t(PST[p.state] || p.state)
+      // Der Vermerk gilt der Firmware, die dort lag, nicht dem leeren Platz.
+      + (p.valid ? ' \u00b7 ' + t(PST[p.state] || p.state) : '')
       + (p.boot && !p.running ? ' \u00b7 ' + t('startet als n\u00e4chstes') : '');
 
   const parts = s.build.partitions || [];
