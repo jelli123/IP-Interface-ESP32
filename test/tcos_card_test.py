@@ -298,9 +298,16 @@ def main():
     reader.close()
     expect("lets nobody in before the PIN is forgotten",
            not service.locked and not service.pin_right and not service.exposed)
-    service = FakeService(busy=0.1)
-    reader_of(service)
-    expect("waits until the other one is done", service.locked)
+    def said(service):
+        with contextlib.redirect_stderr(io.StringIO()) as text:
+            reader_of(service)
+        return text.getvalue()
+
+    expect("says nothing when the card is free", said(FakeService()) == "")
+    tcos_card.NOTICE = 0.05
+    service = FakeService(busy=0.2)
+    expect("waits until the other one is done, and says so",
+           "waiting" in said(service) and service.locked)
     service = FakeService(busy=0.1, resets=True)
     reader_of(service)
     expect("minds no reset by the other one", service.locked and not service.pin_right)

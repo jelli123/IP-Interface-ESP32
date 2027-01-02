@@ -34,7 +34,8 @@ import threading
 
 PIN_TIMEOUT = 60        # seconds to type in the PIN
 NEW_PIN_TIMEOUT = 120   # the same for a new one, which is typed in twice
-PATIENCE = 10           # seconds for other programs to be done with the card
+PATIENCE = 60           # seconds for other programs to be done with the card
+NOTICE = 2              # seconds until it says that it waits for them
 NULL_PIN = bytes(6)     # what a new card has instead: not digits, but zeros
 SLOTS = range(1, 7)     # key files 4E03 to 4E08
 KEY_LENGTH = 256        # RSA-2048
@@ -78,7 +79,7 @@ class Reader:
         0x8010000C: "no card in the reader",
         0x80100066: "the card does not answer - is it the right way round?",
         0x80100069: "the card has been removed",
-        IN_USE: "another program is using the card",
+        IN_USE: "another program keeps the card - take it out and put it in again",
         0x8010006A: "pcscd refuses access - try it in a terminal of the desktop",
     }
 
@@ -115,11 +116,17 @@ class Reader:
         self._call("SCardListReaders", self._context, None, names, ctypes.byref(length))
 
         # While another program has the card to itself, these calls do not return.
+        # OpenSC reads all of a new card in one go, which takes it more than ten
+        # seconds, and it starts with that when somebody else uses the card.
         result = []
         attempt = threading.Thread(daemon=True, target=lambda: result.append(
             self._open(filter(None, names.raw.split(b"\0")))))
         attempt.start()
-        attempt.join(PATIENCE)
+        attempt.join(NOTICE)
+        if attempt.is_alive():
+            print("Another program is reading the card, waiting for it (up to %d s)" % PATIENCE,
+                  file=sys.stderr, flush=True)
+            attempt.join(PATIENCE)
 
         status = result[0] if result else self.IN_USE
         if status != 0:
