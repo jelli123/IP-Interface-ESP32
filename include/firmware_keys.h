@@ -19,5 +19,20 @@ struct FirmwareKey
 };
 
 static const FirmwareKey FIRMWARE_KEYS[] = {
+    { "MyCard jelli123 CodeSign", nullptr, R"(-----BEGIN PUBLIC KEY-----
+MIIBIzANBgkqhkiG9w0BAQEFAAOCARAAMIIBCwKCAQEAio4e2peJRvkyiyX+BhaZ
+MrakTgdkUPbJao8h2z/DPZIIOWcZsbi3TgJ8Sv+0mvqT7+ZQOw2Rhf2Ax8ZpEZuD
+PYM2inzstzlvrYdkigXFDSdzhfqmK2jKPDFWpmR/MpAfuKgcZdJLI3UQ3WlmfPgo
+qZ1saEiT0aoGruVBpUrtfFP7/j0jxuoPAjeoEufpcUpc6hIc9LOruspX2kWHlL0b
+kUR4DXyc8ioxdaNH+0ASfYlXnl/zOGpn9RenvdJLCA/N34WJYuhTKg64I8YIleMT
+rjZpbVPMJOaIV3yihtYGsFubMqpuIWmYo3BVtKMHqjk2306Ywq6wZtsCJI8mO8Yo
+pwIEQAAAgQ==
+-----END PUBLIC KEY-----
+)" },
+    { "jelli123 CodeSign", nullptr, R"(-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE78io5tHgFgAjSQSD6mtWkDlebv3h
+wIp1whIg1pV4BjUMfnC7zV5skOY86gMhqjXrvwkOLFiMDz1IkS92aCALtA==
+-----END PUBLIC KEY-----
+)" },
     { nullptr, nullptr, nullptr } // the end
 };
